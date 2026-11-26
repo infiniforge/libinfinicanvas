@@ -32,7 +32,10 @@ object CanvasFormats {
         // TIFF
         "tif", "tiff",
         // Classic workstation, retro computer, and mobile formats
-        "iff", "ilbm", "lbm", "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
+        "iff", "ilbm", "lbm", "acbm", "rgbn", "rgb8", "ham", "ham6", "ham8",
+        "abk", "beam", "dct", "dctv", "deep", "dhr", "dr", "flf", "info", "mp", "sham", "256",
+        "16", "24", "pic", "ntsc",
+        "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
         "scr", "kla", "koa", "icns", "pntg", "mac", "pct", "pict",
         "ras", "sun", "sgi", "rgb", "bw", "rgba", "pdb", "otb", "sixel", "six",
         // HDR, GPU textures, astronomy FITS, medical DICOM

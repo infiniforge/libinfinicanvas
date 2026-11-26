@@ -42,10 +42,23 @@ Canvas owns ThumbnailDecoder, Android bitmap/vector/platform adapters and the ex
 
 The viewer-source tests include three checks that native URI hints must match the original untransformed resource. The containing app passes its expanded regression gate; actual image-viewer rendering/interaction remains handset acceptance.
 
+## Amiga IFF still-image forms
+
+The shared decoder handles ILBM/PBM plus `FORM ACBM`, `FORM RGBN` and `FORM RGB8`.
+ACBM's contiguous `ABIT` planes are read as stored; RGBN and RGB8 expand packed
+run-coded colors into ARGB pixels. When that native path cannot decode an image,
+Canvas uses the bundled RECOIL 7.0.0 Java decoder. This adds Amiga DEEP, FLF,
+HAM/HAM6/HAM8, INFO, SHAM, DCTV and HAM-E forms, plus DHR/DR/MP/BEAM
+multipalette IFF variants. Special IFF scanline/signal chunks are routed through
+RECOIL before a partial native preview can be returned. These imports are raster
+pixels; only the existing indexed ILBM/PBM authoring path preserves palette
+identity and source data. RECOIL attribution and its MIT license are in
+[`SOURCE_PROVENANCE.md`](SOURCE_PROVENANCE.md) and `third_party/recoil/`.
+
 ## IFF palette animation
 
 The full-viewer decoder attaches an optional `BitmapFrame.colorCycling` renderer
-for indexed ILBM/PBM files with CRNG, CCRT or DPaint IV DRNG ranges. It retains
+for indexed ILBM/PBM/ACBM files with CRNG, CCRT or DPaint IV DRNG ranges. It retains
 decoded indices from the existing BODY decoder and produces elapsed-time palette
 frames without retaining/reopening an input stream. HAM held-color decoding is
 shared with the still-image path, and EHB colors follow the cycled base palette.

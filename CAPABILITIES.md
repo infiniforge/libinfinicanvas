@@ -1,6 +1,6 @@
 # Runtime capabilities — canvas
 
-Updated 2026-11-18.
+Updated 2026-11-26.
 
 ## Linked dependencies
 
@@ -30,7 +30,7 @@ owned outputs and typed processors; do not duplicate decoders in consumers.
 
 ## Limits
 
-`canvas.builtin` retains the existing platform/legacy decoder multiplexer. It is CONDITIONAL, not a universal image decoder. Several families remain grouped and their subset/native restrictions are validated on decode. Netpbm, QOI/farbfeld and TGA have separate executable byte handlers. Animation UI still uses the existing Canvas frame APIs; a new presentation can supply its own viewer component.
+`canvas.builtin` retains the existing platform/legacy decoder multiplexer. It is CONDITIONAL, not a universal image decoder. Several families remain grouped and their subset/native restrictions are validated on decode. The Amiga IFF route reads ILBM, PBM, ACBM, RGBN and RGB8 directly, with bundled RECOIL 7.0.0 as a fallback for DEEP, FLF, HAM/HAM-E, SHAM/PCHG, DCTV and multipalette variants. All decoded Amiga forms become raster pixels; indexed palette/source preservation remains limited to the existing ILBM/PBM authoring API. Netpbm, QOI/farbfeld and TGA have separate executable byte handlers. Animation UI still uses the existing Canvas frame APIs; a new presentation can supply its own viewer component.
 
 Discovery is for installed classpath components, not a downloaded code loader.
 Android/native display and live remote behavior require device checks in addition

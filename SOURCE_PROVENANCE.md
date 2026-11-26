@@ -67,7 +67,8 @@ OpenRasterPackage/OpenRasterDocuments/OpenRasterPlayback, AnimationProjects and
 its capability handler, ImageSaving, GifImageWriter and LayerImageWriters are
 original project implementations. Existing indexed IFF/PNG, FLIC delta and APNG
 composition code is reused; Android supplies bitmap compression and rendering.
-No application source dependency or copied third-party codec was introduced.
+No application source dependency was introduced. The separately vendored RECOIL
+Amiga fallback is attributed in its section below.
 
 Wire-format facts are attributed in the authoring/saving/animation docs to the
 published PNG/APNG, Autodesk FLIC, Adobe PSD, GIMP XCF, OpenRaster, IFF, QOI and GIF
@@ -75,3 +76,21 @@ specifications. GIF89a's Graphics Interchange Format/GIF service mark belongs to
 CompuServe Incorporated. ICANIM's ZIP/XML timeline containing ORA frame documents
 is an InfiniForge extension. Original code remains under this repository's MIT
 license; existing codec AARs retain their original notices and review requirements.
+
+## RECOIL Amiga raster fallback
+
+Canvas vendors RECOIL 7.0.0's MIT-licensed Java decoder output and required
+palette/font resources. The upstream Fusion source snapshot, format list, license,
+version and exact repository commit are recorded under `third_party/recoil/`;
+upstream copyright is Piotr Fusik, 2009–2026. Generated Java files are checked in,
+so building Canvas does not require Fusion or another third-party binary artifact.
+
+The fallback decodes Amiga ABK, ACBM, DEEP, FLF, HAM/HAM6/HAM8, IFF/ILBM/LBM,
+INFO, DHR/DR/MP/BEAM, RGB8/RGBN, SHAM, DCTV and HAM-E IFF variants. Canvas keeps
+its existing decoder first for standard ILBM/PBM/ACBM/RGB forms; RECOIL is tried
+when that path cannot decode, and is preferred for IFF signal/scanline-palette
+chunks that the original path could only preview partially. Input identity,
+extension/signature discovery, and thumbnail routing remain Canvas-owned. The
+fallback publishes opaque ARGB raster pixels; it does not supply Amiga palette
+editing or source-format writing. All generated and upstream source remains MIT
+licensed under RECOIL's retained notice.

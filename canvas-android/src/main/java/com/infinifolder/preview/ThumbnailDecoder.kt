@@ -164,6 +164,8 @@ class ThumbnailDecoder(
         openStream(uri)?.use { LayeredImageDecoder.decodeThumbnail(it, targetPx) }
 
     internal fun decodeLegacyCustomFormat(ext: String, uri: Uri, targetPx: Int, cachedBytes: ByteArray?): Bitmap? {
+        if(ext in AmigaRecoilFallback.extensions)
+            return readBytesForCustomDecoder(uri,cachedBytes)?.let{RetroImageDecoder.decode(it,targetPx,ext)}
         return when (ext) {
             "icanim" -> readBytesForCustomDecoder(uri,cachedBytes)?.let { AnimationProjectHandler.frame(it,targetPx)?.takeBitmap() }
             "fli", "flc", "flic" -> readBytesForCustomDecoder(uri,cachedBytes)?.let{FlicDecoder.decode(it,targetPx,false)?.bitmap}
@@ -182,7 +184,7 @@ class ThumbnailDecoder(
                 ?: decodePlatform(uri, targetPx, cachedBytes)
             "dng" -> decodePlatform(uri, targetPx, cachedBytes)
                 ?: readBytesForCustomDecoder(uri, cachedBytes)?.let { TiffAndRawImageDecoder.decode(it, targetPx) }
-            "iff", "ilbm", "lbm", "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
+            "iff", "ilbm", "lbm", "acbm", "rgbn", "rgb8", "ham", "ham6", "ham8", "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
             "scr", "kla", "koa", "icns", "pntg", "mac", "pct", "pict",
             "ras", "sun", "sgi", "rgb", "bw", "rgba", "pdb", "otb", "sixel", "six" ->
                 readBytesForCustomDecoder(uri, cachedBytes)?.let { RetroImageDecoder.decode(it, targetPx, ext) }
@@ -215,7 +217,8 @@ class ThumbnailDecoder(
         // Reuse the bounded prefix already loaded for stream-backed sources.
         // Direct Android handles retain platform detection; never reopen a possibly
         // one-shot content source merely to sniff its type.
-        val ext = cachedBytes?.let(ImageSignatures::extension) ?: extensionHint?.lowercase(java.util.Locale.ROOT) ?: extensionOf(uri)
+        val nameHint=extensionHint ?: extensionOf(uri)
+        val ext = cachedBytes?.let { ImageSignatures.extension(it,nameHint) } ?: nameHint.lowercase(java.util.Locale.ROOT)
         decodeRegisteredFormat(ext, uri, targetPx, cachedBytes,mimeTypeHint,operation) ?: run {
             decodePlatform(uri, targetPx, cachedBytes) ?: run {
                 val bytes = readBytesForCustomDecoder(uri, cachedBytes) ?: return@run null
@@ -292,10 +295,20 @@ class ThumbnailDecoder(
             if(frame!=null)return frame
             return decode(uri,targetPx,ext,bytes)?.let{BitmapFrame(it)}
         }
-        if(extensionHint in setOf("iff","ilbm","lbm") || extensionOf(uri) in setOf("iff","ilbm","lbm")){
-            val image=readBytesForCustomDecoder(uri,null)?.let{IffColorCycling.decode(it,targetPx)}?:return null
-            return BitmapFrame(image.bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
-                source=uri.toString(),transformations=listOf("image.decode.iff")),warnings=image.warnings).also{it.colorCycling=image.animation}
+        val hintedExtension=extensionHint ?: extensionOf(uri)
+        if(hintedExtension in AmigaRecoilFallback.extensions || hintedExtension.isBlank()){
+            val bytes=readBytesForCustomDecoder(uri,null)
+            val imageExtension=bytes?.let{ImageSignatures.extension(it,hintedExtension)}
+            if(bytes!=null && imageExtension in AmigaRecoilFallback.extensions){
+                val colorCycle=if(AmigaRecoilFallback.prefersRecoil(bytes,imageExtension.orEmpty())) null
+                    else IffColorCycling.decode(bytes,targetPx)
+                if(colorCycle!=null)return BitmapFrame(colorCycle.bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
+                    source=uri.toString(),transformations=listOf("image.decode.iff")),warnings=colorCycle.warnings)
+                    .also{it.colorCycling=colorCycle.animation}
+                val bitmap=RetroImageDecoder.decode(bytes,targetPx,imageExtension.orEmpty())?:return null
+                return BitmapFrame(bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
+                    source=uri.toString(),transformations=listOf("image.decode.amiga-recoil")))
+            }
         }
         CanvasCapabilities.decode(ImageDecodeRequest(this,uri,targetPx,pluginExtension,null,mimeTypeHint) { readStreamBytes(uri) }, pluginsOnly=true,operation=io.github.gretchycat.infinistream.Operations.DECODE)?.let {
             return BitmapFrame(it)

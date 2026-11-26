@@ -113,7 +113,11 @@ object IffColorCycling {
 
     fun decode(bytes:ByteArray,targetPixels:Int):Decoded? {
         if(bytes.size<12||String(bytes,0,4,Charsets.US_ASCII)!="FORM"||
-            String(bytes,8,4,Charsets.US_ASCII) !in setOf("ILBM","PBM "))return null
+            String(bytes,8,4,Charsets.US_ASCII) !in setOf("ILBM","PBM ","ACBM","RGBN","RGB8"))return null
+        if(AmigaRecoilFallback.prefersRecoil(bytes)) {
+            val fallback=AmigaRecoilFallback.decode(bytes,targetPixels,"iff")
+            if(fallback!=null)return Decoded(fallback,null,emptyList())
+        }
         val warnings=mutableListOf<String>()
         val candidates=readRanges(bytes,warnings)
         var indexed:Indexed?=null
