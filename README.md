@@ -60,11 +60,8 @@ FCY containers expose their validated first IFF frame for full-viewer and thumbn
 decoding; animation playback is not added. Unknown 16-plane ILBM/PLTP files are refused rather than rendered with
 an incorrect 8-bit palette. These imports are raster pixels; only the existing
 indexed ILBM/PBM authoring path preserves palette identity and source data. RECOIL
-attribution and its MIT license are in `SOURCE_PROVENANCE.md` and `third_party/recoil/`.
-These imports are raster pixels; only the existing indexed ILBM/PBM authoring
-path preserves palette identity and source data. RECOIL attribution and its MIT
-license are in
-[`SOURCE_PROVENANCE.md`](SOURCE_PROVENANCE.md) and `third_party/recoil/`.
+attribution and its MIT license are in [`SOURCE_PROVENANCE.md`](SOURCE_PROVENANCE.md)
+and `third_party/recoil/`.
 
 ## IFF palette animation
 
