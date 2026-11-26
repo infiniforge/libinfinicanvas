@@ -1,7 +1,6 @@
 package com.infinifolder.preview
 
 import android.graphics.Bitmap
-import net.sf.recoil.RECOIL
 import java.util.Locale
 
 /** RECOIL's pure-Java decoder for Amiga formats and display modes beyond Canvas's native subset. */
@@ -17,39 +16,15 @@ internal object AmigaRecoilFallback {
     private val specialIffExtensions = setOf(
         "beam", "dct", "dctv", "deep", "dhr", "dr", "fcy", "flf", "ham", "ham6", "ham8", "mp", "sham"
     )
-    private val nonstandardAliases = setOf("16", "24", "fcy", "ntsc", "pic")
-    private val supportedIffForms = setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "DEEP", "TVPP", "FLF")
+    private val supportedIffForms = setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "DEEP", "TVPP", "FLF ")
     private val specialIffChunks = setOf("DCTV", "SHAM", "PCHG", "CTBL", "DYCP", "MPCT", "PLTP")
 
     /** These modes need RECOIL's richer scanline or signal renderer. */
     fun prefersRecoil(bytes: ByteArray, extension: String = ""): Boolean =
         extension.lowercase(Locale.ROOT) in specialIffExtensions || containsSpecialIffMode(bytes)
 
-    fun decode(bytes: ByteArray, targetPixels: Int, extension: String = ""): Bitmap? {
-        if (bytes.isEmpty()) return null
-        val hinted = extension.lowercase(Locale.ROOT).trimStart('.')
-        val frameBytes = if (hinted == "fcy" || ascii(bytes, 0) == "FCY!")
-            firstFcyFrame(bytes, bytes.size.toLong(), requireComplete = true) ?: return null
-        else bytes
-        val requested = if (hinted in extensions && hinted !in nonstandardAliases &&
-            RECOIL.isOurFile("image.$hinted")) hinted else null
-        val iff = frameBytes.size >= 12 && ascii(frameBytes, 0) == "FORM"
-        if (requested == null && !iff) return null
-        val recoilExtension = requested ?: "iff"
-        val recoil = try {
-            RECOIL().takeIf { it.decode("image.$recoilExtension", frameBytes, frameBytes.size) }
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        val width = recoil.width
-        val height = recoil.height
-        val pixelCount = width.toLong() * height
-        val pixels = recoil.pixels
-        if (width <= 0 || height <= 0 || pixelCount > pixels.size || pixelCount > Int.MAX_VALUE) return null
-        for (index in 0 until pixelCount.toInt()) pixels[index] = pixels[index] or 0xff000000.toInt()
-        return ImageDecodeUtils.createScaledBitmap(pixels, width, height, targetPixels)
-    }
+    fun decode(bytes: ByteArray, targetPixels: Int, extension: String = ""): Bitmap? =
+        RecoilImageFallback.decode(bytes, targetPixels, extension)
 
     /** FCY! stores each frame as a length followed by an IFF form payload without its FORM header. */
     internal fun firstFcyFrame(bytes: ByteArray, sourceLength: Long, requireComplete: Boolean = false): ByteArray? {
@@ -69,21 +44,20 @@ internal object AmigaRecoilFallback {
 
     private fun containsSpecialIffMode(bytes: ByteArray): Boolean {
         if (bytes.size < 12 || ascii(bytes, 0) != "FORM") return false
-        val declaredEnd = ImageDecodeUtils.u32be(bytes, 4) + 8
-        if (declaredEnd < 12L) return false
-        // Some real samples have a reversed or slightly oversized FORM length. Chunk
-        // bounds still come from the available byte array, so inspect that bounded form.
-        val end = minOf(declaredEnd, bytes.size.toLong()).toInt()
+        // The FORM size is known to be wrong in some corpus files. Walk only the
+        // physically present prefix and stop after the terminal raster chunk.
+        val end = bytes.size
         var offset = 12
         var bitplanes = 0
         var camg = 0L
-        while (offset + 8 <= end) {
+        while (offset.toLong() + 8 <= end) {
             val id = ascii(bytes, offset)
             if (id in specialIffChunks) return true
             val size = ImageDecodeUtils.u32be(bytes, offset + 4)
             if (size > end - offset - 8) return false
             if (id == "BMHD" && size >= 20) bitplanes = bytes[offset + 16].toInt() and 0xff
             if (id == "CAMG" && size >= 4) camg = ImageDecodeUtils.u32be(bytes, offset + 8)
+            if (id == "BODY" || id == "ABIT") break
             val next = offset.toLong() + 8 + size + (size and 1L)
             if (next > end) return false
             offset = next.toInt()

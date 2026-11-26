@@ -194,7 +194,7 @@ class ThumbnailDecoder(
                 readBytesForCustomDecoder(uri, cachedBytes)?.let { MetafileAndVectorImageDecoder.decodeAnsiArt(it, targetPx) }
             "wmf", "wmz", "ps", "eps", "ept", "ans" ->
                 readBytesForCustomDecoder(uri, cachedBytes)?.let { MetafileAndVectorImageDecoder.decode(it, targetPx, ext) }
-            else -> null
+            else -> readBytesForCustomDecoder(uri, cachedBytes)?.let { RecoilImageFallback.decode(it, targetPx, ext) }
         }
     }
 

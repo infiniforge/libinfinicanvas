@@ -52,9 +52,12 @@ IFF modes use their intended palette/signal rendering. The native decoder remain
 a fallback for RECOIL-unhandled variants, including the corpus's RGB8 compression
 3 files, and for indexed IFF color-cycling frames. Known Amiga forms and extension
 aliases are identified through Canvas and the MIME registry, including extensionless
-ACBM/RGB8/RGBN/DEEP/TVPP files with valid chunks. FCY containers expose their
-validated first IFF frame for full-viewer and thumbnail decoding; animation playback
-is not added. Unknown 16-plane ILBM/PLTP files are refused rather than rendered with
+ACBM/RGB8/RGBN/DEEP/TVPP files with valid chunks. Other still formats listed in
+RECOIL's pinned formats.xml are also offered through the library's decoder
+registry; the extension catalog is filtered through RECOIL's own format predicate.
+The Canvas app queries that runtime registry for picker extensions and MIME types.
+FCY containers expose their validated first IFF frame for full-viewer and thumbnail
+decoding; animation playback is not added. Unknown 16-plane ILBM/PLTP files are refused rather than rendered with
 an incorrect 8-bit palette. These imports are raster pixels; only the existing
 indexed ILBM/PBM authoring path preserves palette identity and source data. RECOIL
 attribution and its MIT license are in `SOURCE_PROVENANCE.md` and `third_party/recoil/`.

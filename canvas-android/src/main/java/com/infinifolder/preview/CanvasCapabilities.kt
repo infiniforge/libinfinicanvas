@@ -27,8 +27,13 @@ interface ByteImageCapabilityHandler : ImageCapabilityHandler {
 
 object CanvasCapabilities {
     val registry get() = RuntimeCapabilities.library("canvas")
-    val extensions: Set<String> get() = registry.descriptors().filter { Operations.DECODE in it.operations }.flatMap { it.formats }
-        .flatMap { it.extensions }.toSet()
+    /** Decoder formats discovered from the registered library handlers. */
+    val supportedFormats get() = registry.descriptors().filter { Operations.DECODE in it.operations }
+        .flatMap { it.formats }.distinct()
+    /** Supported suffixes are derived from decoder registrations, including RECOIL's pinned catalog. */
+    val extensions: Set<String> get() = supportedFormats.flatMapTo(sortedSetOf()) { it.extensions }
+    /** MIME declarations are derived from the same registered decoder formats. */
+    val mimeTypes: Set<String> get() = supportedFormats.flatMapTo(sortedSetOf()) { it.mimeTypes }
     val thumbnailExtensions:Set<String> get()=registry.descriptors().filter{Operations.THUMBNAIL in it.operations}.flatMap{it.formats}.flatMap{it.extensions}.toSet()
     internal fun decode(request: ImageDecodeRequest, pluginsOnly: Boolean = false, operation:String=Operations.THUMBNAIL): Bitmap? {
         val metadata=StreamMetadata(content=ContentType(mimeType=request.mimeType),name="image.${request.extension}")
@@ -154,9 +159,13 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
     override fun probe(context: CapabilityProbeContext): HandlerProbe {
         if (context.resource.source == null) return super<ImageCapabilityHandler>.probe(context)
         val identity = ImageSignatures.identify(context.prefix(), context.resource.metadata.name,
-            context.resource.metadata.length) ?: return HandlerProbe(MatchConfidence.NONE, emptySet())
-        return HandlerProbe(MatchConfidence.VERIFIED, setOf(Operations.IDENTIFY), identity.evidence,
+            context.resource.metadata.length)
+        if (identity != null) return HandlerProbe(MatchConfidence.VERIFIED, setOf(Operations.IDENTIFY), identity.evidence,
             mapOf("mimeType" to identity.mimeType, "format" to identity.title))
+        val extension = context.resource.metadata.name?.substringAfterLast('.', "")?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (RecoilFormatCatalog.supports(extension)) return HandlerProbe(MatchConfidence.CANDIDATE,
+            setOf(Operations.DECODE, Operations.THUMBNAIL), "RECOIL extension candidate; decoder validates payload")
+        return HandlerProbe(MatchConfidence.NONE, emptySet())
     }
 
     override fun decode(request:ImageDecodeRequest):Bitmap? {

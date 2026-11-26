@@ -15,8 +15,10 @@ and RGBN expand their run-coded true-color pixels. Canvas identifies common Amig
 extension aliases and extensionless ACBM/RGB8/RGBN/DEEP/TVPP forms, and tries the
 bundled RECOIL 7.0.0 Java decoder first for HAM/HAM-E, INFO, SHAM/PCHG, DCTV and
 DHR/DR/MP/BEAM multipalette variants. Native decoding remains available for
-RECOIL-unhandled corpus variants and indexed IFF cycling. Reversed or slightly
-oversized outer FORM lengths are accepted only when the recognized chunk data fits.
+RECOIL-unhandled corpus variants and indexed IFF cycling. RECOIL's pinned
+format catalog also supplies decoder suffixes to Canvas capabilities and host
+pickers; actual payload decoding validates each suffix candidate. Inconsistent
+outer FORM sizes are accepted only when the recognized chunk data fits.
 16-plane ILBM/PLTP samples are declined instead of being rendered with an invalid
 8-bit palette. These imports decode to ordinary raster pixels and are not accepted
 by `PaletteDocument` for indexed source-preserving edits.

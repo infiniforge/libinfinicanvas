@@ -57,7 +57,7 @@ object ImageSignatures {
                 "RGB8" -> "rgb8"
                 "DEEP" -> "deep"
                 "TVPP" -> "tvpp"
-                "FLF" -> "flf"
+                "FLF " -> "flf"
                 else -> "iff"
             }
             "image/x-rip" -> "rip"
@@ -521,52 +521,58 @@ object ImageSignatures {
         if (b.size < 12 || ascii(b, 0, 4) != "FORM") return false
         val form = ascii(b, 8, 4)
         if (form in setOf("DEEP", "TVPP")) return validDeepIff(b, length)
-        if (form !in setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "FLF")) return false
-        var end = be32(b, 4) + 8
-        // P01504.lbm has the FORM length written in little-endian. Accept that exact
-        // physical-length case, and otherwise tolerate only tiny outer-size overruns.
-        if (end !in 12L..(length + 8)) {
-            val littleEndianEnd = le32(b, 4) + 8
-            if (littleEndianEnd == length) end = littleEndianEnd else return false
-        }
-        if (end > length + 8) return false
-        val parseEnd = minOf(b.size.toLong(), end).toInt()
+        if (form !in setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "FLF ")) return false
+        if (length < 20) return false
+        // FORM sizes are advisory here. Real corpus files understate/reverse the
+        // outer size or carry trailing bytes; bounded chunk sizes and the physical
+        // source length are the reliable limits for identifying their raster.
+        val parseEnd = minOf(b.size.toLong(), length).toInt()
         var at = 12
         var width = 0; var height = 0; var planes = 0; var compression = -1; var masking = -1
-        var body = false
         val bodyTag = if (form == "ACBM") "ABIT" else "BODY"
-        while (at + 8 <= parseEnd) {
+        while (at.toLong() + 8 <= parseEnd) {
             val id = ascii(b, at, 4)
-            val size = be32(b, at + 4)
-            if (size > end - at - 8 || size > Int.MAX_VALUE) return false
+            var size = be32(b, at + 4)
+            val dataStart = at.toLong() + 8
+            val remaining = length - dataStart
+            if (size > remaining || size > Int.MAX_VALUE) {
+                // One corpus LBM stores BODY's chunk length little-endian. Accept
+                // that only when the standard interpretation cannot fit the file.
+                val littleEndianSize = le32(b, at + 4)
+                if (id != bodyTag || littleEndianSize <= 0 || littleEndianSize > remaining || littleEndianSize > Int.MAX_VALUE)
+                    return false
+                size = littleEndianSize
+            }
             val dataEnd = at.toLong() + 8 + size
-            if (dataEnd > length) return false
             if (id == "BMHD" && size >= 20) {
-                if (at.toLong() + 28 > parseEnd) return false
+                if (dataStart + 20 > parseEnd) return false
                 width = be16(b, at + 8); height = be16(b, at + 10); planes = u8(b, at + 16)
                 masking = u8(b, at + 17); compression = u8(b, at + 18)
                 if (width !in 1..40000 || height !in 1..40000 || planes !in 1..32 || masking !in 0..2) return false
                 when (form) {
                     "RGB8" -> if (planes != 25 || masking != 0 || compression !in 3..4) return false
                     "RGBN" -> if (planes != 13 || masking != 0 || compression != 4) return false
-                    "DEEP", "FLF" -> if (compression !in 0..4) return false
-                    else -> if (compression !in 0..1 || (form == "PBM " && masking == 1)) return false
+                    "FLF " -> if (compression !in 0..4) return false
+                    else -> if (compression !in 0..2 || (form == "PBM " && compression == 2) || (form == "PBM " && masking == 1)) return false
                 }
             }
-            if (id == bodyTag && size > 0) {
-                body = true
-                if (form == "ACBM" && width > 0 && height > 0 && planes > 0) {
+            if (id == bodyTag) {
+                if (size <= 0 || width == 0 || height == 0 || planes == 0) return false
+                if (form == "ACBM") {
                     val rowBytes = ((width + 15) / 16) * 2L
                     val maskPlanes = if (masking == 1) 1 else 0
                     if (size < rowBytes * (planes + maskPlanes) * height) return false
                 }
+                // The actual decoder validates/decompresses BODY. Identification
+                // requires its entire bounded chunk to exist in the source.
+                return dataEnd <= length
             }
             val next = dataEnd + (size and 1L)
-            if (next > end || next > length) return false
+            if (next > length + 1L) return false
             if (next > parseEnd) break
             at = next.toInt()
         }
-        return width > 0 && height > 0 && planes > 0 && body
+        return false
     }
 
     private fun validDeepIff(b: ByteArray, length: Long): Boolean {

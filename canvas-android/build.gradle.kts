@@ -1,4 +1,10 @@
 plugins { id("com.android.library"); id("org.jetbrains.kotlin.android") }
+val generatedRecoilResources = layout.buildDirectory.dir("generated/recoil-format-resources")
+val copyRecoilFormatCatalog = tasks.register<Copy>("copyRecoilFormatCatalog") {
+    from("../third_party/recoil/formats.xml")
+    into(generatedRecoilResources.map { it.dir("net/sf/recoil") })
+}
+
 android {
     namespace = "io.github.gretchycat.infinicanvas.canvas.android"
     compileSdk = 36
@@ -6,7 +12,10 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isReturnDefaultValues = true }
+    sourceSets.getByName("main").resources.srcDir(generatedRecoilResources)
 }
+
+tasks.named("preBuild").configure { dependsOn(copyRecoilFormatCatalog) }
 dependencies {
     implementation("androidx.annotation:annotation:1.8.1")
     api("com.caverock:androidsvg-aar:1.4")

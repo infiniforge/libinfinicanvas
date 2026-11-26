@@ -42,5 +42,5 @@ object CanvasFormats {
         "hdr", "exr", "dds", "ktx", "fits", "fit", "fts", "dcm", "dicom",
         // Windows Metafiles, PostScript/EPS, and ANSI Art
         "wmf", "wmz", "ps", "eps", "ept", "ans", "ansi", "asc", "diz", "nfo", "rip"
-    )
+    ) + RecoilFormatCatalog.extensions
 }

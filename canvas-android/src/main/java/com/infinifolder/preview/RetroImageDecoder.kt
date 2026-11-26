@@ -29,7 +29,7 @@ object RetroImageDecoder {
 
     val amigaExtensions: Set<String> = AmigaRecoilFallback.extensions
 
-    val extensions: Set<String> = amigaExtensions + setOf(
+    val extensions: Set<String> = RecoilImageFallback.extensions + setOf(
         "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
         "scr", "kla", "koa",
         "icns", "pntg", "mac", "pct", "pict",
@@ -42,33 +42,33 @@ object RetroImageDecoder {
 
     fun decode(bytes: ByteArray, targetPx: Int, extHint: String = ""): Bitmap? {
         if (bytes.isEmpty()) return null
-        val ext = extHint.lowercase()
+        val ext = extHint.lowercase().trimStart('.')
 
         // 1. Magic-byte dispatch
         if (bytes.size >= 12 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "FORM") {
             val formType = String(bytes, 8, 4, StandardCharsets.US_ASCII)
-            if (formType in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8", "DEEP", "TVPP", "FLF")) {
-                return decodeAmiga(bytes, targetPx, ext)
+            if (formType in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8", "DEEP", "TVPP", "FLF ")) {
+                return decodeAmiga(bytes, targetPx, ext) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
             }
         }
         if (bytes.size >= 8 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "icns") {
-            return decodeAppleIcns(bytes, targetPx)
+            return decodeAppleIcns(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 32 && u32be(bytes, 0) == 0x59A66A95L) {
-            return decodeSunRaster(bytes, targetPx)
+            return decodeSunRaster(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 512 && u16be(bytes, 0) == 0x01DA) {
-            return decodeSgiRgb(bytes, targetPx)
+            return decodeSgiRgb(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 78 && String(bytes, 60, 8, StandardCharsets.US_ASCII) == "vIMGView") {
-            return decodePalmPdb(bytes, targetPx)
+            return decodePalmPdb(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (looksLikeSixel(bytes)) {
-            return decodeSixel(bytes, targetPx)
+            return decodeSixel(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
 
         // 2. Extension-guided dispatch for headerless / fixed-size retro formats
-        return when (ext) {
+        val decoded = when (ext) {
             in AmigaRecoilFallback.extensions -> decodeAmiga(bytes, targetPx, ext)
             "icns" -> decodeAppleIcns(bytes, targetPx)
             "ras", "sun" -> decodeSunRaster(bytes, targetPx)
@@ -93,6 +93,7 @@ object RetroImageDecoder {
                 }
             }
         }
+        return decoded ?: RecoilImageFallback.decode(bytes, targetPx, ext)
     }
 
     private fun decodeAmiga(bytes: ByteArray, targetPx: Int, extension: String): Bitmap? {
@@ -113,9 +114,9 @@ object RetroImageDecoder {
         if (bytes.size < 12 || String(bytes, 0, 4, StandardCharsets.US_ASCII) != "FORM") return null
         val formType = String(bytes, 8, 4, StandardCharsets.US_ASCII)
         if (formType !in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8")) return null
-        val declaredEnd=u32be(bytes,4)+8
-        if(declaredEnd !in 12L..bytes.size.toLong() || declaredEnd>Int.MAX_VALUE)return null
-        val formEnd=declaredEnd.toInt()
+        // Some Amiga files have a wrong outer FORM size. Bound chunk reads by the
+        // actual byte array and stop at the terminal BODY/ABIT chunk instead.
+        val formEnd=bytes.size
 
         var width = 0
         var height = 0
@@ -131,12 +132,21 @@ object RetroImageDecoder {
         val bodyTag=if(formType=="ACBM") "ABIT" else "BODY"
 
         var pos = 12
-        while (pos + 8 <= formEnd) {
+        while (pos.toLong() + 8 <= formEnd) {
             if(Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException("IFF decoding cancelled")
             val tag = String(bytes, pos, 4, StandardCharsets.US_ASCII)
-            val len = u32be(bytes, pos + 4).toInt()
+            var chunkLength = u32be(bytes, pos + 4)
             val dataStart = pos + 8
-            if (len < 0 || len > formEnd-dataStart) return null
+            val remaining = bytes.size.toLong() - dataStart
+            if (chunkLength > remaining || chunkLength > Int.MAX_VALUE) {
+                // P01504.lbm has a little-endian BODY length. Use it only when the
+                // normal big-endian interpretation cannot fit the physical file.
+                val littleEndianLength = ImageDecodeUtils.u32le(bytes, pos + 4)
+                if (tag != bodyTag || littleEndianLength <= 0 || littleEndianLength > remaining || littleEndianLength > Int.MAX_VALUE)
+                    return null
+                chunkLength = littleEndianLength
+            }
+            val len = chunkLength.toInt()
             when (tag) {
                 "BMHD" -> {
                     if (len >= 20) {
@@ -164,6 +174,7 @@ object RetroImageDecoder {
                 bodyTag -> {
                     bodyOffset = dataStart
                     bodyLen = len
+                    break
                 }
             }
             val next=dataStart.toLong()+len+(len and 1)
@@ -181,7 +192,10 @@ object RetroImageDecoder {
         // Palette lookup only defines 1–8 planes. Treating higher indexed planes as
         // an 8-bit index made valid 16-plane files look like static, noisy images.
         if(nPlanes !in 1..8 && nPlanes !in setOf(24,32))return null
-        if(compression !in 0..1 || (formType=="PBM " && masking==1))return null
+        if(compression !in 0..2 || (formType=="PBM " && (masking==1 || compression==2)))return null
+        // Compression 2 (VDAT) and display-mode variants are handled by RECOIL;
+        // never reinterpret them as ordinary planar bytes if RECOIL rejects them.
+        if(compression==2)return null
 
         // Extra Half-Brite (EHB) mode: 6 planes where colors 32..63 are half-brightness copies of 0..31
         if (nPlanes == 6 && (camgMode and 0x80L) != 0L) {

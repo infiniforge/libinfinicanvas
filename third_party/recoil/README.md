@@ -1,6 +1,6 @@
 # RECOIL source and attribution
 
-This directory records the upstream source snapshot used by Canvas's Amiga raster
+This directory records the upstream source snapshot used by Canvas's retro image
 fallback. It contains the upstream `recoil.fu`, `formats.xml`, and MIT `LICENSE`.
 The generated Java implementation is shipped under
 `canvas-android/src/main/java/net/sf/recoil`; its palette/font resources are in
@@ -21,9 +21,11 @@ To regenerate the Java decoder from this source snapshot and those resources, ru
 `fut -l java -n net.sf.recoil -o <output-directory> -I <recoil-source-directory> recoil.fu`.
 The generated source and accompanying resources retain RECOIL's MIT attribution.
 
-Canvas invokes RECOIL after its native decoder for ordinary Amiga rasters and
-prefers RECOIL for special IFF signal/scanline-palette variants such as DCTV,
-SHAM/PCHG and multipalette images. Canvas also reconstructs the first IFF form
+Canvas uses RECOIL as its generic retro-image fallback and prefers it for Amiga
+IFF signal/scanline-palette variants such as DCTV, SHAM/PCHG and multipalette
+images. The runtime extension catalog is derived from this pinned formats.xml
+and filtered through generated RECOIL.isOurFile; each candidate still has to
+decode successfully. Canvas also reconstructs the first IFF form
 from an FCY frame header before passing it to RECOIL for still previews; FCY
 animation playback is outside this fallback. Decoded pixels are still raster-only;
 this fallback does not add source-format writing or indexed palette preservation.

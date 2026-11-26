@@ -77,7 +77,7 @@ CompuServe Incorporated. ICANIM's ZIP/XML timeline containing ORA frame document
 is an InfiniForge extension. Original code remains under this repository's MIT
 license; existing codec AARs retain their original notices and review requirements.
 
-## RECOIL Amiga raster fallback
+## RECOIL raster fallback
 
 Canvas vendors RECOIL 7.0.0's MIT-licensed Java decoder output and required
 palette/font resources. The upstream Fusion source snapshot, format list, license,
@@ -85,10 +85,13 @@ version and exact repository commit are recorded under `third_party/recoil/`;
 upstream copyright is Piotr Fusik, 2009–2026. Generated Java files are checked in,
 so building Canvas does not require Fusion or another third-party binary artifact.
 
-The fallback decodes Amiga ABK, ACBM, DEEP/TVPP, HAM/HAM6/HAM8, IFF/ILBM/LBM,
-INFO, DHR/DR/MP/BEAM, RGB8/RGBN, SHAM, DCTV and HAM-E IFF variants. Canvas tries
-RECOIL first for supported Amiga still rasters, especially HAM and IFF signal or
-scanline-palette modes. Its native decoder remains for inputs RECOIL does not
+The fallback covers image extensions in RECOIL's pinned formats.xml that the
+generated decoder accepts, including Amiga ABK, ACBM, DEEP/TVPP, HAM/HAM6/HAM8,
+IFF/ILBM/LBM, INFO, DHR/DR/MP/BEAM, RGB8/RGBN, SHAM, DCTV and HAM-E IFF variants.
+Canvas derives the extension catalog from that source metadata and filters it
+through RECOIL's generated isOurFile predicate. Canvas tries RECOIL first for
+Amiga still rasters, especially HAM and IFF signal or scanline-palette modes. Its
+native decoder remains for inputs RECOIL does not
 accept, including the corpus's RGB8 compression 3 variant, and for indexed frames
 with active palette cycling. Unsupported 16-plane ILBM/PLTP files are refused
 rather than mapped to an incorrect 8-bit palette. Input identity, extension/magic
