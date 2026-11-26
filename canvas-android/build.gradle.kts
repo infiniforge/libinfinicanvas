@@ -1,8 +1,12 @@
 plugins { id("com.android.library"); id("org.jetbrains.kotlin.android") }
 val generatedRecoilResources = layout.buildDirectory.dir("generated/recoil-format-resources")
 val copyRecoilFormatCatalog = tasks.register<Copy>("copyRecoilFormatCatalog") {
-    from("../third_party/recoil/formats.xml")
-    into(generatedRecoilResources.map { it.dir("net/sf/recoil") })
+    from("../third_party/recoil/formats.xml") { into("net/sf/recoil") }
+    from("../third_party/recoil/LICENSE") {
+        into("META-INF")
+        rename { "LICENSE-RECOIL.txt" }
+    }
+    into(generatedRecoilResources)
 }
 
 android {

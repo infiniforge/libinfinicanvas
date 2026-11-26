@@ -29,3 +29,6 @@ decode successfully. Canvas also reconstructs the first IFF form
 from an FCY frame header before passing it to RECOIL for still previews; FCY
 animation playback is outside this fallback. Decoded pixels are still raster-only;
 this fallback does not add source-format writing or indexed palette preservation.
+
+The Android AAR also embeds the MIT text as `META-INF/LICENSE-RECOIL.txt`, so
+applications can retain the attribution in their packaged third-party notices.
