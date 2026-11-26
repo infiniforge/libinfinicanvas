@@ -46,13 +46,18 @@ The viewer-source tests include three checks that native URI hints must match th
 
 The shared decoder handles ILBM/PBM plus `FORM ACBM`, `FORM RGBN` and `FORM RGB8`.
 ACBM's contiguous `ABIT` planes are read as stored; RGBN and RGB8 expand packed
-run-coded colors into ARGB pixels. When that native path cannot decode an image,
-Canvas uses the bundled RECOIL 7.0.0 Java decoder. This adds Amiga DEEP, FLF,
-HAM/HAM6/HAM8, INFO, SHAM, DCTV and HAM-E forms, plus DHR/DR/MP/BEAM
-multipalette IFF variants. Special IFF scanline/signal chunks are routed through
-RECOIL before a partial native preview can be returned. Local IFF aliases such as
-.bl1/.bl2/.bl3 are recognized, and FCY containers expose their validated first
-IFF frame for previews and thumbnails; FCY animation playback is not added.
+run-coded colors into ARGB pixels. Canvas tries the bundled RECOIL 7.0.0 Java
+decoder first for Amiga rasters so HAM/HAM-E, SHAM/PCHG, DCTV and multipalette
+IFF modes use their intended palette/signal rendering. The native decoder remains
+a fallback for RECOIL-unhandled variants, including the corpus's RGB8 compression
+3 files, and for indexed IFF color-cycling frames. Known Amiga forms and extension
+aliases are identified through Canvas and the MIME registry, including extensionless
+ACBM/RGB8/RGBN/DEEP/TVPP files with valid chunks. FCY containers expose their
+validated first IFF frame for full-viewer and thumbnail decoding; animation playback
+is not added. Unknown 16-plane ILBM/PLTP files are refused rather than rendered with
+an incorrect 8-bit palette. These imports are raster pixels; only the existing
+indexed ILBM/PBM authoring path preserves palette identity and source data. RECOIL
+attribution and its MIT license are in `SOURCE_PROVENANCE.md` and `third_party/recoil/`.
 These imports are raster pixels; only the existing indexed ILBM/PBM authoring
 path preserves palette identity and source data. RECOIL attribution and its MIT
 license are in

@@ -85,12 +85,15 @@ version and exact repository commit are recorded under `third_party/recoil/`;
 upstream copyright is Piotr Fusik, 2009–2026. Generated Java files are checked in,
 so building Canvas does not require Fusion or another third-party binary artifact.
 
-The fallback decodes Amiga ABK, ACBM, DEEP, FLF, HAM/HAM6/HAM8, IFF/ILBM/LBM,
-INFO, DHR/DR/MP/BEAM, RGB8/RGBN, SHAM, DCTV and HAM-E IFF variants. Canvas keeps
-its existing decoder first for standard ILBM/PBM/ACBM/RGB forms; RECOIL is tried
-when that path cannot decode, and is preferred for IFF signal/scanline-palette
-chunks that the original path could only preview partially. Input identity,
-extension/signature discovery, and thumbnail routing remain Canvas-owned. The
+The fallback decodes Amiga ABK, ACBM, DEEP/TVPP, HAM/HAM6/HAM8, IFF/ILBM/LBM,
+INFO, DHR/DR/MP/BEAM, RGB8/RGBN, SHAM, DCTV and HAM-E IFF variants. Canvas tries
+RECOIL first for supported Amiga still rasters, especially HAM and IFF signal or
+scanline-palette modes. Its native decoder remains for inputs RECOIL does not
+accept, including the corpus's RGB8 compression 3 variant, and for indexed frames
+with active palette cycling. Unsupported 16-plane ILBM/PLTP files are refused
+rather than mapped to an incorrect 8-bit palette. Input identity, extension/magic
+discovery, and thumbnail routing remain Canvas-owned; the shared folder MIME
+registry identifies Amiga file names and signatures without decoding pixels. The
 fallback publishes opaque ARGB raster pixels; it does not supply Amiga palette
 editing or source-format writing. All generated and upstream source remains MIT
 licensed under RECOIL's retained notice.

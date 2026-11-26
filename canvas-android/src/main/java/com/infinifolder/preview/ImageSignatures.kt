@@ -56,6 +56,7 @@ object ImageSignatures {
                 "RGBN" -> "rgbn"
                 "RGB8" -> "rgb8"
                 "DEEP" -> "deep"
+                "TVPP" -> "tvpp"
                 "FLF" -> "flf"
                 else -> "iff"
             }
@@ -83,7 +84,12 @@ object ImageSignatures {
             else -> identity.mimeType.substringAfterLast('/').substringAfterLast('+')
         }
         val hinted = nameHint?.substringAfterLast('/')?.substringAfterLast('.')?.lowercase(Locale.ROOT).orEmpty()
-        return if (identity.mimeType == "image/x-ilbm" && hinted in AmigaRecoilFallback.extensions) hinted else decoded
+        // A typed FORM (RGB8/RGBN/ACBM/PBM) is stronger than a misleading suffix such
+        // as .24. Only keep a suffix when it selects an ILBM display-mode renderer.
+        val formType = ascii(bytes, 8, 4)
+        return if (identity.mimeType == "image/x-ilbm" && formType == "ILBM" &&
+            hinted in setOf("beam", "dct", "dctv", "dhr", "dr", "ham", "ham6", "ham8", "mp", "sham")) hinted
+        else decoded
     }
 
     /**
@@ -513,43 +519,118 @@ object ImageSignatures {
 
     private fun validIff(b: ByteArray, length: Long): Boolean {
         if (b.size < 12 || ascii(b, 0, 4) != "FORM") return false
-        val form=ascii(b,8,4)
-        if(form !in setOf("ILBM","PBM ","ACBM","RGB8","RGBN","DEEP","FLF"))return false
-        val end = be32(b, 4) + 8
-        if (end !in 12L..length) return false
-        val parseEnd=minOf(b.size.toLong(),end).toInt()
+        val form = ascii(b, 8, 4)
+        if (form in setOf("DEEP", "TVPP")) return validDeepIff(b, length)
+        if (form !in setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "FLF")) return false
+        var end = be32(b, 4) + 8
+        // P01504.lbm has the FORM length written in little-endian. Accept that exact
+        // physical-length case, and otherwise tolerate only tiny outer-size overruns.
+        if (end !in 12L..(length + 8)) {
+            val littleEndianEnd = le32(b, 4) + 8
+            if (littleEndianEnd == length) end = littleEndianEnd else return false
+        }
+        if (end > length + 8) return false
+        val parseEnd = minOf(b.size.toLong(), end).toInt()
         var at = 12
         var width = 0; var height = 0; var planes = 0; var compression = -1; var masking = -1
         var body = false
-        val bodyTag=if(form=="ACBM") "ABIT" else "BODY"
+        val bodyTag = if (form == "ACBM") "ABIT" else "BODY"
         while (at + 8 <= parseEnd) {
-            val id = ascii(b, at, 4); val size = be32(b, at + 4)
+            val id = ascii(b, at, 4)
+            val size = be32(b, at + 4)
             if (size > end - at - 8 || size > Int.MAX_VALUE) return false
+            val dataEnd = at.toLong() + 8 + size
+            if (dataEnd > length) return false
             if (id == "BMHD" && size >= 20) {
+                if (at.toLong() + 28 > parseEnd) return false
                 width = be16(b, at + 8); height = be16(b, at + 10); planes = u8(b, at + 16)
-                masking=u8(b,at+17);compression=u8(b,at+18)
+                masking = u8(b, at + 17); compression = u8(b, at + 18)
                 if (width !in 1..40000 || height !in 1..40000 || planes !in 1..32 || masking !in 0..2) return false
-                when(form) {
-                    "RGB8" -> if(planes!=25||masking!=0||compression !in 3..4)return false
-                    "RGBN" -> if(planes!=13||masking!=0||compression!=4)return false
-                    "DEEP", "FLF" -> if(compression !in 0..4)return false
-                    else -> if(compression !in 0..1||(form=="PBM "&&masking==1))return false
+                when (form) {
+                    "RGB8" -> if (planes != 25 || masking != 0 || compression !in 3..4) return false
+                    "RGBN" -> if (planes != 13 || masking != 0 || compression != 4) return false
+                    "DEEP", "FLF" -> if (compression !in 0..4) return false
+                    else -> if (compression !in 0..1 || (form == "PBM " && masking == 1)) return false
                 }
             }
             if (id == bodyTag && size > 0) {
                 body = true
-                if(form=="ACBM"&&width>0&&height>0&&planes>0) {
-                    val rowBytes=((width+15)/16)*2L
-                    val maskPlanes=if(masking==1)1 else 0
-                    if(size<rowBytes*(planes+maskPlanes)*height)return false
+                if (form == "ACBM" && width > 0 && height > 0 && planes > 0) {
+                    val rowBytes = ((width + 15) / 16) * 2L
+                    val maskPlanes = if (masking == 1) 1 else 0
+                    if (size < rowBytes * (planes + maskPlanes) * height) return false
                 }
             }
-            val next=at.toLong()+8+size+(size and 1L)
-            if(next>end)return false
-            if(next>parseEnd)break
-            at=next.toInt()
+            val next = dataEnd + (size and 1L)
+            if (next > end || next > length) return false
+            if (next > parseEnd) break
+            at = next.toInt()
         }
         return width > 0 && height > 0 && planes > 0 && body
+    }
+
+    private fun validDeepIff(b: ByteArray, length: Long): Boolean {
+        var end = be32(b, 4) + 8
+        if (end !in 12L..(length + 8)) {
+            val littleEndianEnd = le32(b, 4) + 8
+            if (littleEndianEnd == length) end = littleEndianEnd else return false
+        }
+        if (end > length + 8) return false
+        val parseEnd = minOf(b.size.toLong(), end).toInt()
+        var width = 0
+        var height = 0
+        var components = 0
+        var compression = -1
+        var body = false
+        var tvdc = false
+        var at = 12
+        while (at + 8 <= parseEnd) {
+            val id = ascii(b, at, 4)
+            val size = be32(b, at + 4)
+            if (size > end - at - 8 || size > Int.MAX_VALUE) return false
+            val data = at + 8
+            val dataEnd = at.toLong() + 8 + size
+            if (dataEnd > length) return false
+            when (id) {
+                "DGBL" -> {
+                    if (size < 8 || data + 8 > parseEnd) return false
+                    width = be16(b, data); height = be16(b, data + 2)
+                    if (u8(b, data + 4) != 0) return false
+                    compression = u8(b, data + 5)
+                    if (compression !in setOf(0, 1, 5)) return false
+                }
+                "DLOC" -> {
+                    if (size < 4 || data + 4 > parseEnd) return false
+                    width = be16(b, data); height = be16(b, data + 2)
+                }
+                "DPEL" -> {
+                    if (size < 8 || data + 8 > parseEnd || u8(b, data) != 0 ||
+                        u8(b, data + 1) != 0 || u8(b, data + 2) != 0) return false
+                    components = u8(b, data + 3)
+                    if (components !in 1..6 || size != (components + 1L) * 4L) return false
+                    for (component in 0 until components) {
+                        val descriptor = data + 4 + component * 4
+                        val type = u8(b, descriptor + 1)
+                        if (u8(b, descriptor) != 0 || u8(b, descriptor + 2) != 0 ||
+                            u8(b, descriptor + 3) != 8 || type !in setOf(1, 2, 3, 4, 9, 10, 11, 17)) return false
+                    }
+                }
+                "TVDC" -> {
+                    if (size != 32L) return false
+                    tvdc = true
+                }
+                "DBOD" -> {
+                    if (size <= 0) return false
+                    body = true
+                }
+            }
+            val next = dataEnd + (size and 1L)
+            if (next > end || next > length) return false
+            if (next > parseEnd) break
+            at = next.toInt()
+        }
+        return width in 1..40000 && height in 1..40000 && components > 0 && body &&
+            (compression != 5 || tvdc)
     }
 
     private fun validAmigaFcy(b: ByteArray, length: Long): Boolean {

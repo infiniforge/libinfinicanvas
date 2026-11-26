@@ -120,6 +120,9 @@ object IffColorCycling {
         }
         val warnings=mutableListOf<String>()
         val candidates=readRanges(bytes,warnings)
+        // This path exists to retain indexed cycle state. Let the ordinary decoder
+        // select RECOIL for still images when there is no palette animation to preserve.
+        if(candidates.isEmpty())return null
         var indexed:Indexed?=null
         val bitmap=RetroImageDecoder.decodeAmigaIlbm(bytes,targetPixels,
             if(candidates.isEmpty())null else {image->indexed=image})?:return null

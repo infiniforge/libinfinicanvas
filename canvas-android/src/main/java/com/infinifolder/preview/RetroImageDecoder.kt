@@ -47,7 +47,7 @@ object RetroImageDecoder {
         // 1. Magic-byte dispatch
         if (bytes.size >= 12 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "FORM") {
             val formType = String(bytes, 8, 4, StandardCharsets.US_ASCII)
-            if (formType in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8", "DEEP", "FLF")) {
+            if (formType in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8", "DEEP", "TVPP", "FLF")) {
                 return decodeAmiga(bytes, targetPx, ext)
             }
         }
@@ -97,8 +97,11 @@ object RetroImageDecoder {
 
     private fun decodeAmiga(bytes: ByteArray, targetPx: Int, extension: String): Bitmap? {
         val preferRecoil = AmigaRecoilFallback.prefersRecoil(bytes, extension)
-        if (preferRecoil) AmigaRecoilFallback.decode(bytes, targetPx, extension)?.let { return it }
-        return decodeAmigaIlbm(bytes, targetPx) ?: AmigaRecoilFallback.decode(bytes, targetPx, extension)
+        val recoil = AmigaRecoilFallback.decode(bytes, targetPx, extension)
+        if (recoil != null) return recoil
+        // A special display mode must not silently fall back to a flat/incorrect palette.
+        if (preferRecoil) return null
+        return decodeAmigaIlbm(bytes, targetPx)
     }
 
     // =========================================================================
@@ -175,6 +178,9 @@ object RetroImageDecoder {
             if(nPlanes!=expectedPlanes||!supportedCompression||masking!=0)return null
             return decodeAmigaRgb(bytes,bodyOffset,bodyLen,width,height,formType,targetPx)
         }
+        // Palette lookup only defines 1–8 planes. Treating higher indexed planes as
+        // an 8-bit index made valid 16-plane files look like static, noisy images.
+        if(nPlanes !in 1..8 && nPlanes !in setOf(24,32))return null
         if(compression !in 0..1 || (formType=="PBM " && masking==1))return null
 
         // Extra Half-Brite (EHB) mode: 6 planes where colors 32..63 are half-brightness copies of 0..31
