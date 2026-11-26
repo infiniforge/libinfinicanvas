@@ -7,6 +7,7 @@ import java.io.InterruptedIOException
 /** Original implementation of the standard indexed Autodesk Animator FLI/FLC formats.
  * Format reference: https://www.compuphase.com/flic.htm (no decoder source copied). */
 object FlicDecoder {
+    val extensions: Set<String> = setOf("fli", "flc", "flic")
     /** Providers use both image/video categories and several historical FLIC names. */
     val mimeTypes: Set<String> = setOf(
         "video/x-fli", "video/x-flc", "video/x-flic", "video/fli", "video/flc", "video/flic",

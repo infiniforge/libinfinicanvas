@@ -128,7 +128,8 @@ private class ByteImageHandler(id:String,extensions:Set<String>,signatures:List<
 
 private class BuiltinImageHandler : ImageCapabilityHandler {
     override val descriptor=HandlerDescriptor("canvas.builtin","canvas","Canvas image decoders",
-        listOf(FormatSupport(setOf("image/*","video/x-mng") + FlicDecoder.mimeTypes,CanvasFormats.builtInExtensions,
+        listOf(FormatSupport(setOf("image/*"),CanvasFormats.builtInExtensions -
+            (FlicDecoder.extensions + setOf("mng", "ps", "eps", "ept", "kra")),
             magic=listOf(MagicSignature("89504e470d0a1a0a"),MagicSignature("8a4d4e470d0a1a0a"),
                 MagicSignature("474946383761"),MagicSignature("474946383961"),MagicSignature("ffd8ff"),
                 MagicSignature("57454250",8),MagicSignature("66747970",4),MagicSignature("716f6966"),
@@ -149,6 +150,8 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
                 MagicSignature("3c737667"),MagicSignature("3c3f786d6c"),MagicSignature("2521"),
                 MagicSignature("232152414449414e4345"),MagicSignature("ab4b5458203131bb0d0a1a0a"),
                 MagicSignature("504b0304"),MagicSignature("1f8b"))),
+            FormatSupport(FlicDecoder.mimeTypes,FlicDecoder.extensions),
+            FormatSupport(setOf("video/x-mng"),setOf("mng")),
             FormatSupport(setOf("application/postscript","image/x-eps"),setOf("ps","eps","ept")),
             FormatSupport(setOf("application/x-krita"),setOf("kra"))),
         setOf(Operations.IDENTIFY,Operations.DECODE,Operations.THUMBNAIL),metadata=setOf("width","height","pixelFormat","colorSpace","warnings"),
