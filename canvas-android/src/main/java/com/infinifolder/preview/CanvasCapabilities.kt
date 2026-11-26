@@ -128,7 +128,7 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
                 MagicSignature("474946383761"),MagicSignature("474946383961"),MagicSignature("ffd8ff"),
                 MagicSignature("57454250",8),MagicSignature("66747970",4),MagicSignature("716f6966"),
                 MagicSignature("6661726266656c64"),MagicSignature("49492a00"),MagicSignature("4d4d002a"),
-                MagicSignature("464f524d"),MagicSignature("50424d20",8),MagicSignature("494c424d",8),
+                MagicSignature("464f524d"),MagicSignature("46435921"),MagicSignature("50424d20",8),MagicSignature("494c424d",8),
                 MagicSignature("4143424d",8),MagicSignature("52474238",8),MagicSignature("5247424e",8),
                 MagicSignature("44454550",8),MagicSignature("464c4620",8),MagicSignature("69636e73"),
                 MagicSignature("59a66a95"),MagicSignature("e3100001"),MagicSignature("416d"),

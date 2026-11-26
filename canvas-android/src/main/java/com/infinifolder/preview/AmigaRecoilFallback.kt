@@ -9,12 +9,14 @@ internal object AmigaRecoilFallback {
     val extensions: Set<String> = setOf(
         "abk", "acbm", "beam", "dct", "dctv", "deep", "dhr", "dr", "flf",
         "ham", "ham6", "ham8", "iff", "ilbm", "info", "lbm", "mp",
-        "rgb8", "rgbn", "sham", "256",
-        // IFF files in the local Amiga corpus also use these arbitrary aliases.
-        "16", "24", "pic", "ntsc"
+        "rgb8", "rgbn", "sham", "256", "fcy",
+        // Local IFF images also use these corpus aliases and Blitter-library suffixes.
+        "16", "24", "bl1", "bl2", "bl3", "pic", "ntsc"
     )
 
-    private val specialIffExtensions = setOf("beam", "dct", "dctv", "deep", "dhr", "dr", "flf", "mp", "sham")
+    private val specialIffExtensions = setOf("beam", "dct", "dctv", "deep", "dhr", "dr", "fcy", "flf", "mp", "sham")
+    private val nonstandardAliases = setOf("16", "24", "fcy", "ntsc", "pic")
+    private val supportedIffForms = setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "DEEP", "FLF")
     private val specialIffChunks = setOf("DCTV", "SHAM", "PCHG", "CTBL", "DYCP", "MPCT", "PLTP")
 
     /** These IFF extensions/chunks require the fallback's richer scanline or signal renderer. */
@@ -24,12 +26,16 @@ internal object AmigaRecoilFallback {
     fun decode(bytes: ByteArray, targetPixels: Int, extension: String = ""): Bitmap? {
         if (bytes.isEmpty()) return null
         val hinted = extension.lowercase(Locale.ROOT).trimStart('.')
-        val requested = if (hinted in extensions && RECOIL.isOurFile("image.$hinted")) hinted else null
-        val iff = bytes.size >= 12 && ascii(bytes, 0) == "FORM"
+        val frameBytes = if (hinted == "fcy" || ascii(bytes, 0) == "FCY!")
+            firstFcyFrame(bytes, bytes.size.toLong(), requireComplete = true) ?: return null
+        else bytes
+        val requested = if (hinted in extensions && hinted !in nonstandardAliases &&
+            RECOIL.isOurFile("image.$hinted")) hinted else null
+        val iff = frameBytes.size >= 12 && ascii(frameBytes, 0) == "FORM"
         if (requested == null && !iff) return null
         val recoilExtension = requested ?: "iff"
         val recoil = try {
-            RECOIL().takeIf { it.decode("image.$recoilExtension", bytes, bytes.size) }
+            RECOIL().takeIf { it.decode("image.$recoilExtension", frameBytes, frameBytes.size) }
         } catch (_: Exception) {
             null
         } ?: return null
@@ -41,6 +47,22 @@ internal object AmigaRecoilFallback {
         if (width <= 0 || height <= 0 || pixelCount > pixels.size || pixelCount > Int.MAX_VALUE) return null
         for (index in 0 until pixelCount.toInt()) pixels[index] = pixels[index] or 0xff000000.toInt()
         return ImageDecodeUtils.createScaledBitmap(pixels, width, height, targetPixels)
+    }
+
+    /** FCY! stores each frame as a length followed by an IFF form payload without its FORM header. */
+    internal fun firstFcyFrame(bytes: ByteArray, sourceLength: Long, requireComplete: Boolean = false): ByteArray? {
+        if (bytes.size < 20 || ascii(bytes, 0) != "FCY!") return null
+        val payloadLength = ImageDecodeUtils.u32be(bytes, 4)
+        if (payloadLength !in 12L..(Int.MAX_VALUE - 8L) || payloadLength + 8 > sourceLength) return null
+        val available = minOf(bytes.size - 8, payloadLength.toInt())
+        if (available < 12 || (requireComplete && available != payloadLength.toInt())) return null
+        if (ascii(bytes, 8) !in supportedIffForms) return null
+        return ByteArray(8 + available).also { frame ->
+            frame[0] = 'F'.code.toByte(); frame[1] = 'O'.code.toByte()
+            frame[2] = 'R'.code.toByte(); frame[3] = 'M'.code.toByte()
+            System.arraycopy(bytes, 4, frame, 4, 4)
+            System.arraycopy(bytes, 8, frame, 8, available)
+        }
     }
 
     private fun containsSpecialIffChunk(bytes: ByteArray): Boolean {

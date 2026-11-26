@@ -50,9 +50,12 @@ run-coded colors into ARGB pixels. When that native path cannot decode an image,
 Canvas uses the bundled RECOIL 7.0.0 Java decoder. This adds Amiga DEEP, FLF,
 HAM/HAM6/HAM8, INFO, SHAM, DCTV and HAM-E forms, plus DHR/DR/MP/BEAM
 multipalette IFF variants. Special IFF scanline/signal chunks are routed through
-RECOIL before a partial native preview can be returned. These imports are raster
-pixels; only the existing indexed ILBM/PBM authoring path preserves palette
-identity and source data. RECOIL attribution and its MIT license are in
+RECOIL before a partial native preview can be returned. Local IFF aliases such as
+.bl1/.bl2/.bl3 are recognized, and FCY containers expose their validated first
+IFF frame for previews and thumbnails; FCY animation playback is not added.
+These imports are raster pixels; only the existing indexed ILBM/PBM authoring
+path preserves palette identity and source data. RECOIL attribution and its MIT
+license are in
 [`SOURCE_PROVENANCE.md`](SOURCE_PROVENANCE.md) and `third_party/recoil/`.
 
 ## IFF palette animation

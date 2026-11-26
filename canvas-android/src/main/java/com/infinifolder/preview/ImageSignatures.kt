@@ -43,6 +43,7 @@ object ImageSignatures {
             "image/x-palm-pdb" -> "pdb"
             "image/x-amiga-icon" -> "info"
             "image/x-amiga-bank" -> "abk"
+            "image/x-amiga-fcy" -> "fcy"
             "image/vnd.ms-dds" -> "dds"
             "image/ktx" -> "ktx"
             "image/fits" -> "fits"
@@ -199,6 +200,8 @@ object ImageSignatures {
         if (bytes.size >= 100 && le32(bytes, 0) in 100L..65536L && be32(bytes, 4) == 7L &&
             be32(bytes, 8) in 1L..40000L && be32(bytes, 12) in 1L..40000L && be32(bytes, 16) in 1L..40000L)
             return result("image/x-xwindowdump", "X Window Dump Image")
+        if (validAmigaFcy(bytes, length))
+            return result("image/x-amiga-fcy", "Amiga FCY Image", "FCY frame header and embedded IFF image validated")
         if (validAmigaInfo(bytes, length))
             return result("image/x-amiga-icon", "Amiga Workbench Icon", "Amiga icon header and planar image data validated")
         if (validAmigaAbk(bytes, length))
@@ -547,6 +550,12 @@ object ImageSignatures {
             at=next.toInt()
         }
         return width > 0 && height > 0 && planes > 0 && body
+    }
+
+    private fun validAmigaFcy(b: ByteArray, length: Long): Boolean {
+        val frame = AmigaRecoilFallback.firstFcyFrame(b, length) ?: return false
+        val frameLength = ImageDecodeUtils.u32be(frame, 4) + 8
+        return validIff(frame, frameLength)
     }
 
     private fun validAmigaInfo(b: ByteArray, length: Long): Boolean {
