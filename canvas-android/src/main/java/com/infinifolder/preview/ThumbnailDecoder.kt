@@ -41,7 +41,8 @@ class ThumbnailDecoder(
     private val resolver: ContentResolver?,
     private val streamOpener: ((Uri) -> InputStream?)? = null
 ) {
-    private class OversizedImage : Exception()
+    private var originalDimensions=false
+    private class OversizedImage : Exception("Image exceeds decoder dimension or pixel representation limits")
 
     private fun openStream(uri: Uri, cachedBytes: ByteArray? = null): InputStream? =
         if (cachedBytes != null) ByteArrayInputStream(cachedBytes)
@@ -132,7 +133,7 @@ class ThumbnailDecoder(
                 val n = input.read(buf)
                 if (n < 0) break
                 total += n
-                if (total > MAX_STREAM_BYTES) return null
+                if (!originalDimensions && total > MAX_STREAM_BYTES) return null
                 out.write(buf, 0, n)
             }
             out.toByteArray().takeIf { it.isNotEmpty() }
@@ -141,7 +142,7 @@ class ThumbnailDecoder(
         null
     }
 
-    private fun readBytesForCustomDecoder(uri: Uri, cachedBytes: ByteArray?): ByteArray? =
+    internal fun readBytesForCustomDecoder(uri: Uri, cachedBytes: ByteArray?): ByteArray? =
         cachedBytes ?: readStreamBytes(uri)
 
     private fun ripBytes(uri:Uri,cached:ByteArray?):ByteArray? {
@@ -164,6 +165,7 @@ class ThumbnailDecoder(
 
     internal fun decodeLegacyCustomFormat(ext: String, uri: Uri, targetPx: Int, cachedBytes: ByteArray?): Bitmap? {
         return when (ext) {
+            "icanim" -> readBytesForCustomDecoder(uri,cachedBytes)?.let { AnimationProjectHandler.frame(it,targetPx)?.takeBitmap() }
             "fli", "flc", "flic" -> readBytesForCustomDecoder(uri,cachedBytes)?.let{FlicDecoder.decode(it,targetPx,false)?.bitmap}
             "mng" -> readBytesForCustomDecoder(uri,cachedBytes)?.let{PngAnimationDecoder.decode(it,targetPx)?.bitmap}
             "rip" -> ripBytes(uri,cachedBytes)?.let {RipScriptDecoder.decode(it,targetPx)?.bitmap}
@@ -237,9 +239,18 @@ class ThumbnailDecoder(
         }
     } catch (_: Exception) {
         null
-    } catch (_: OutOfMemoryError) {
-        null
+    } catch (error: OutOfMemoryError) {
+        if(originalDimensions) throw error else null
     }
+
+    /** Native raster dimensions for authoring. Independent decoder per call; viewer defaults stay unchanged.
+     * Memory/storage failures remain caller-visible; some legacy codecs have their own documented subsets. */
+    @JvmOverloads fun decodeEditorFrame(uri:Uri,extensionHint:String?=null,mimeTypeHint:String?=null):BitmapFrame? =
+        ThumbnailDecoder(resolver,streamOpener).apply { originalDimensions=true }
+            .decodeViewerFrame(uri,Int.MAX_VALUE,extensionHint,RipScriptDecoder.Mode.EGA,mimeTypeHint)
+    @JvmOverloads fun decodeEditorImage(uri:Uri,extensionHint:String?=null,mimeTypeHint:String?=null):Bitmap? =
+        ThumbnailDecoder(resolver,streamOpener).apply { originalDimensions=true }
+            .decodeImage(uri,Int.MAX_VALUE,extensionHint,mimeTypeHint)
 
     /** Full viewer decode including its original bounds/sample fallback; host retains bitmap ownership. */
     fun decodeViewerFrame(uri: Uri, targetPx: Int): BitmapFrame? = decodeViewerFrame(uri,targetPx,null)
@@ -251,15 +262,28 @@ class ThumbnailDecoder(
         decodeViewerFrame(uri,targetPx,extensionHint,ripMode,null)
     fun decodeViewerFrame(uri:Uri,targetPx:Int,extensionHint:String?,ripMode:RipScriptDecoder.Mode,mimeTypeHint:String?):BitmapFrame? {
         val pluginExtension=extensionHint?:extensionOf(uri)
-        CanvasCapabilities.decode(ImageDecodeRequest(this,uri,targetPx,pluginExtension,null,mimeTypeHint) { readStreamBytes(uri) }, pluginsOnly=true,operation=io.github.gretchycat.infinistream.Operations.DECODE)?.let {
-            return BitmapFrame(it)
-        }
-
         require(targetPx > 0)
         val ext=extensionHint?.lowercase(java.util.Locale.ROOT)?:extensionOf(uri)
+        if(ext=="icanim" || mimeTypeHint==AnimationProjects.MIME_TYPE) return readBytesForCustomDecoder(uri,null)?.let { AnimationProjectHandler.frame(it,targetPx) }
+        // A visible IFF layer may carry native palette cycling. Decode it before a
+        // generic image capability flattens the OpenRaster document.
+        if(ext=="ora" || mimeTypeHint in setOf("image/openraster", "application/openraster")) {
+            val bytes=readBytesForCustomDecoder(uri,null)?:return null
+            val iffAttempt=OpenRasterIffCycle.decodeWithDiagnostics(bytes,targetPx)
+            val iff=iffAttempt.decoded
+            if(iff!=null)return BitmapFrame(iff.bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
+                source=uri.toString(),transformations=listOf("image.decode.ora-iff-layer")))
+                .also{it.animation=iff.animation;it.decodeDiagnostics=iffAttempt.diagnostic}
+            val animatedOra=OpenRasterAnimationDecoder.decode(bytes,targetPx)
+            if(animatedOra!=null)return BitmapFrame(animatedOra.bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
+                source=uri.toString(),transformations=listOf("image.decode.ora-layers")))
+                .also{it.animationDrawable=animatedOra.drawable;it.animationDurationNanos=animatedOra.durationNanos;it.decodeDiagnostics=animatedOra.diagnostics}
+            return LayeredImageDecoder.decode(bytes,targetPx,ext)?.let{BitmapFrame(it,provenance=io.github.gretchycat.infinistream.Provenance(
+                source=uri.toString(),transformations=listOf("image.decode.ora"))).also{it.decodeDiagnostics=iffAttempt.diagnostic}}
+        }
         if(ext in setOf("fli","flc","flic","mng","png","apng","gif","webp","avif","avifs","heif","heic","heics","heifs")){
             val bytes=readBytesForCustomDecoder(uri,null)?:return decode(uri,targetPx,ext)?.let{BitmapFrame(it)}
-            val frame=try{AnimatedImages.decode(bytes,targetPx,uri.toString())}catch(error:Exception){
+            val frame=try{AnimatedImages.decode(bytes,targetPx,uri.toString(),originalDimensions)}catch(error:Exception){
                 if(error is java.io.InterruptedIOException)throw error
                 val still=decode(uri,targetPx,ext,bytes)
                 if(still==null)throw error
@@ -272,6 +296,9 @@ class ThumbnailDecoder(
             val image=readBytesForCustomDecoder(uri,null)?.let{IffColorCycling.decode(it,targetPx)}?:return null
             return BitmapFrame(image.bitmap,provenance=io.github.gretchycat.infinistream.Provenance(
                 source=uri.toString(),transformations=listOf("image.decode.iff")),warnings=image.warnings).also{it.colorCycling=image.animation}
+        }
+        CanvasCapabilities.decode(ImageDecodeRequest(this,uri,targetPx,pluginExtension,null,mimeTypeHint) { readStreamBytes(uri) }, pluginsOnly=true,operation=io.github.gretchycat.infinistream.Operations.DECODE)?.let {
+            return BitmapFrame(it)
         }
         if(extensionHint=="rip" || extensionOf(uri)=="rip") {
             val image=runCatching {ripBytes(uri,null)?.let {RipScriptDecoder.decode(it,targetPx,ripMode)}}.getOrNull() ?: return null
@@ -317,7 +344,7 @@ class ThumbnailDecoder(
     internal fun decodeSvgBytes(bytes: ByteArray, targetPx: Int): Bitmap? =
         decodeSvg(Uri.parse("infinistream://artwork/image.svg"), targetPx, bytes, nativeDimensions = true)
 
-    private fun decodeSvg(uri: Uri, targetPx: Int, cachedBytes: ByteArray? = null, nativeDimensions: Boolean = false): Bitmap? {
+    private fun decodeSvg(uri: Uri, targetPx: Int, cachedBytes: ByteArray? = null, nativeDimensions: Boolean = originalDimensions): Bitmap? {
         return try {
             openStream(uri, cachedBytes)?.use { rawStream ->
                 val bis = BufferedInputStream(rawStream)
@@ -336,13 +363,13 @@ class ThumbnailDecoder(
                     nativeDimensions && rawDocWidth > 0f -> rawDocWidth
                     rawViewBox != null && rawViewBox.width() > 0f -> rawViewBox.width()
                     rawDocWidth > 0f -> rawDocWidth
-                    else -> targetPx.toFloat()
+                    else -> if(originalDimensions) 300f else targetPx.toFloat()
                 }
                 val naturalHeight = when {
                     nativeDimensions && rawDocHeight > 0f -> rawDocHeight
                     rawViewBox != null && rawViewBox.height() > 0f -> rawViewBox.height()
                     rawDocHeight > 0f -> rawDocHeight
-                    else -> targetPx.toFloat()
+                    else -> if(originalDimensions) 150f else targetPx.toFloat()
                 }
 
                 if (rawViewBox == null) {
@@ -381,8 +408,8 @@ class ThumbnailDecoder(
             }
             JxlCoder.decodeSampled(
                 byteArray = bytes,
-                width = targetPx,
-                height = targetPx,
+                width = if(originalDimensions && size!=null) minOf(targetPx,size.width) else targetPx,
+                height = if(originalDimensions && size!=null) minOf(targetPx,size.height) else targetPx,
                 preferredColorConfig = PreferredColorConfig.RGBA_8888,
                 scaleMode = ScaleMode.FIT,
                 jxlResizeFilter = JxlResizeFilter.BILINEAR
@@ -402,8 +429,7 @@ class ThumbnailDecoder(
         }
     }
 
-    private fun withinLimits(width: Int, height: Int) = width in 1..MAX_SIDE && height in 1..MAX_SIDE &&
-        width.toLong() * height.toLong() <= MAX_PIXELS
+    private fun withinLimits(width: Int, height: Int) = if(originalDimensions) width>0 && height>0 && width.toLong()*height<=Int.MAX_VALUE/4 else width in 1..MAX_SIDE && height in 1..MAX_SIDE && width.toLong()*height<=MAX_PIXELS
 
     @RequiresApi(28)
     private fun decodeWithImageDecoder(uri: Uri, targetPx: Int): Bitmap {

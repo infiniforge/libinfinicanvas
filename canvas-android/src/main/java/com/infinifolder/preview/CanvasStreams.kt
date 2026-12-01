@@ -14,6 +14,9 @@ class BitmapFrame @JvmOverloads constructor(val bitmap: Bitmap, private val owns
         internal set
     var animation:BitmapAnimation?=null
         internal set
+    /** Bounded ORA routing/parser summary for app diagnostics; excludes image payload bytes. */
+    var decodeDiagnostics:String?=null
+        internal set
     var animationDrawable:android.graphics.drawable.Drawable?=null
         internal set
     var animationDurationNanos:Long=0
@@ -90,6 +93,7 @@ object CanvasStreams {
         val hint=if(input.content.mimeType=="image/x-rip" || input.name?.endsWith(".rip",true)==true)"rip"
             else if(input.content.mimeType in setOf("image/ilbm","image/x-ilbm","image/x-iff") ||
                 input.name?.substringAfterLast('.')?.lowercase() in setOf("iff","ilbm","lbm"))"iff"
+            else if(input.content.mimeType==AnimationProjects.MIME_TYPE) "icanim"
             else if(input.content.mimeType in FlicDecoder.mimeTypes)"fli"
             else if(input.content.mimeType in setOf("image/png","image/apng"))"png"
             else if(input.content.mimeType in setOf("video/x-mng","image/x-mng","image/mng","video/mng","application/x-mng"))"mng"
@@ -101,7 +105,7 @@ object CanvasStreams {
         val frame = decoder.decodeViewerFrame(decodeUri, targetPixels,hint,ripMode,input.content.mimeType) ?: return null
         return BitmapFrame(frame.bitmap, provenance = input.provenance.copy(
             transformations = input.provenance.transformations + frame.metadata.provenance.transformations), warnings = input.warnings+frame.metadata.warnings)
-            .also{it.colorCycling=frame.colorCycling;it.animation=frame.animation;it.animationDrawable=frame.animationDrawable;it.animationDurationNanos=frame.animationDurationNanos}
+            .also{it.colorCycling=frame.colorCycling;it.animation=frame.animation;it.animationDrawable=frame.animationDrawable;it.animationDurationNanos=frame.animationDurationNanos;it.decodeDiagnostics=frame.decodeDiagnostics}
     }
 
     internal fun canUseNativeUri(input: StreamMetadata, uri: String): Boolean =

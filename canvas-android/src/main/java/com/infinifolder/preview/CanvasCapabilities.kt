@@ -15,6 +15,8 @@ class ImageDecodeRequest internal constructor(internal val legacy: ThumbnailDeco
 interface ImageCapabilityHandler : CapabilityHandler {
     override fun describe()=descriptor.copy(attributes=descriptor.attributes+("presentation" to "image"))
     fun decode(request: ImageDecodeRequest): Bitmap?
+    /** Use this module's decoder through the common contract; absent or invalid images return null. */
+    override fun thumbnail(request: ThumbnailRequest): ThumbnailResult? = CanvasCapabilities.thumbnail(this, request)
 }
 
 /** Pure encoded-byte adapters need neither an Android resolver nor an application runtime. */
@@ -47,12 +49,43 @@ object CanvasCapabilities {
         }
         return null
     }
+
+    /** Invoke one image module to create a bounded still thumbnail from its supplied source. */
+    internal fun thumbnail(handler: ImageCapabilityHandler, request: ThumbnailRequest): ThumbnailResult? {
+        if (Operations.THUMBNAIL !in handler.describe().operations) return null
+        val source = request.resource.source ?: return null
+        request.cancellation.check()
+        val metadata = request.resource.metadata
+        val name = metadata.name ?: "image"
+        val extension = handler.extensions().asSequence()
+            .filter { name.endsWith(".$it", ignoreCase = true) }
+            .sortedByDescending(String::length)
+            .firstOrNull() ?: name.substringAfterLast('.', "").lowercase()
+        val uri = Uri.Builder().scheme("infinistream").authority("format-thumbnail").appendPath(name).build()
+        val decoder = ThumbnailDecoder(null) { source.open().asInputStream() }
+        return try {
+            val bitmap = handler.decode(ImageDecodeRequest(decoder, uri, request.targetPixels,
+                extension, null, metadata.content.mimeType, Operations.THUMBNAIL) {
+                decoder.readBytesForCustomDecoder(uri, null)
+            }) ?: return null
+            request.cancellation.check()
+            ThumbnailResult.frame(BitmapFrame(bitmap, ownsBitmap = true,
+                provenance = metadata.provenance.copy(transformations = metadata.provenance.transformations + "image.thumbnail"),
+                warnings = metadata.warnings))
+        } catch (cancel: java.io.InterruptedIOException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+    }
 }
 
 /** Existing bounded decoder pipeline; extensions belong here rather than in the UI. */
 class BuiltinCanvasCapabilityProvider : CapabilityProvider {
     override val library="canvas"
-    override fun handlers():List<CapabilityHandler> = listOf(BuiltinImageHandler(),
+    override fun handlers():List<CapabilityHandler> = listOf(BuiltinImageHandler(),BuiltinImageWriter(),AnimationProjectHandler(),
         ByteImageHandler("netpbm",setOf("pbm","pgm","ppm","pnm","pam","pfm"),listOf("5031","5032","5033","5034","5035","5036","5037","5046","5066")) { b,s,_ ->NetpbmDecoder.decode(b,s) },
         ByteImageHandler("lossless",setOf("qoi","ff"),listOf("716f6966","6661726266656c64")) {b,s,_->SimpleLosslessImageDecoder.decode(b,s)},
         ByteImageHandler("tga",setOf("tga","icb","vda","vst")) {b,s,_->TgaDecoder.decode(b.inputStream(),s)},
@@ -108,7 +141,7 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
                 MagicSignature("3c737667"),MagicSignature("3c3f786d6c"),MagicSignature("2521"),
                 MagicSignature("232152414449414e4345"),MagicSignature("ab4b5458203131bb0d0a1a0a"),
                 MagicSignature("504b0304"),MagicSignature("1f8b"))),
-            FormatSupport(setOf("application/postscript"),setOf("ps","eps","ept")),
+            FormatSupport(setOf("application/postscript","image/x-eps"),setOf("ps","eps","ept")),
             FormatSupport(setOf("application/x-krita"),setOf("kra"))),
         setOf(Operations.IDENTIFY,Operations.DECODE,Operations.THUMBNAIL),metadata=setOf("width","height","pixelFormat","colorSpace","warnings"),
         limitations=listOf("Platform codec support varies by Android version", "32 MiB custom input; 4 MP custom animation canvas", "MNG/FLIC and legacy graphics support documented subsets only", "Image wildcard is a candidate route; render failure returns null"),
