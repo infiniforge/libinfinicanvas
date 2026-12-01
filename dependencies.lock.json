@@ -3,7 +3,7 @@
   "repositories": {
     "libinfinistream": {
       "url": "https://github.com/infiniforge/libinfinistream.git",
-      "commit": "6a551a523f3161902b3a1f70902fd2a4ee49a6cd"
+      "commit": "9e16ddb854f0673f02a4a5714c395dd39943eb23"
     }
   }
 }
