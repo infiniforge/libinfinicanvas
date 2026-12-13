@@ -14,9 +14,10 @@ data class ImageIdentity(val mimeType: String, val title: String, val evidence: 
 object ImageSignatures {
     private const val MAX_HEADER = 69632
 
-    /** Compatibility helper used by animation dispatch. */
-    fun extension(bytes: ByteArray): String? = identify(bytes)?.let {
-        when (it.mimeType) {
+    /** Compatibility helper used by animation dispatch. A validated Amiga suffix refines generic IFF identity. */
+    fun extension(bytes: ByteArray, nameHint: String? = null): String? {
+        val identity = identify(bytes, nameHint) ?: return null
+        val decoded = when (identity.mimeType) {
             "image/svg+xml" -> "svg"
             AnimationProjects.MIME_TYPE -> AnimationProjects.EXTENSION
             "image/openraster" -> "ora"
@@ -40,13 +41,25 @@ object ImageSignatures {
             "image/x-cmu-raster" -> "ras"
             "image/x-sgi" -> "sgi"
             "image/x-palm-pdb" -> "pdb"
+            "image/x-amiga-icon" -> "info"
+            "image/x-amiga-bank" -> "abk"
+            "image/x-amiga-fcy" -> "fcy"
             "image/vnd.ms-dds" -> "dds"
             "image/ktx" -> "ktx"
             "image/fits" -> "fits"
             "image/dicom" -> "dcm"
             "image/vnd.radiance" -> "hdr"
             "image/x-exr" -> "exr"
-            "image/x-ilbm" -> if (ascii(bytes, 8, 4) == "PBM ") "lbm" else "iff"
+            "image/x-ilbm" -> when (ascii(bytes, 8, 4)) {
+                "PBM " -> "lbm"
+                "ACBM" -> "acbm"
+                "RGBN" -> "rgbn"
+                "RGB8" -> "rgb8"
+                "DEEP" -> "deep"
+                "TVPP" -> "tvpp"
+                "FLF " -> "flf"
+                else -> "iff"
+            }
             "image/x-rip" -> "rip"
             "image/x-xbitmap" -> "xbm"
             "image/x-xpixmap" -> "xpm"
@@ -68,8 +81,15 @@ object ImageSignatures {
             "image/x-ota-bitmap" -> "otb"
             "image/x-sixel" -> "sixel"
             "application/postscript" -> "ps"
-            else -> it.mimeType.substringAfterLast('/').substringAfterLast('+')
+            else -> identity.mimeType.substringAfterLast('/').substringAfterLast('+')
         }
+        val hinted = nameHint?.substringAfterLast('/')?.substringAfterLast('.')?.lowercase(Locale.ROOT).orEmpty()
+        // A typed FORM (RGB8/RGBN/ACBM/PBM) is stronger than a misleading suffix such
+        // as .24. Only keep a suffix when it selects an ILBM display-mode renderer.
+        val formType = ascii(bytes, 8, 4)
+        return if (identity.mimeType == "image/x-ilbm" && formType == "ILBM" &&
+            hinted in setOf("beam", "dct", "dctv", "dhr", "dr", "ham", "ham6", "ham8", "mp", "sham")) hinted
+        else decoded
     }
 
     /**
@@ -186,8 +206,14 @@ object ImageSignatures {
         if (bytes.size >= 100 && le32(bytes, 0) in 100L..65536L && be32(bytes, 4) == 7L &&
             be32(bytes, 8) in 1L..40000L && be32(bytes, 12) in 1L..40000L && be32(bytes, 16) in 1L..40000L)
             return result("image/x-xwindowdump", "X Window Dump Image")
+        if (validAmigaFcy(bytes, length))
+            return result("image/x-amiga-fcy", "Amiga FCY Image", "FCY frame header and embedded IFF image validated")
+        if (validAmigaInfo(bytes, length))
+            return result("image/x-amiga-icon", "Amiga Workbench Icon", "Amiga icon header and planar image data validated")
+        if (validAmigaAbk(bytes, length))
+            return result("image/x-amiga-bank", "Amiga Bank Image", "AMOS bank signature and minimum image data validated")
         if (bytes.size >= 12 && validIff(bytes, length))
-            return result("image/x-ilbm", "Amiga IFF Bitmap", "IFF FORM, BMHD and BODY chunks validated")
+            return result("image/x-ilbm", "Amiga IFF Bitmap", "IFF FORM, bitmap header and pixel-data chunks validated")
 
         if (bytes.size >= 3 && bytes[0] == 'P'.code.toByte() && validNetpbm(bytes, length)) {
             val mime = when (bytes[1].toInt().toChar()) {
@@ -215,8 +241,8 @@ object ImageSignatures {
             }
             "pcx", "dcx" -> if (validPcx(bytes, length, ext))
                 return result("image/vnd.zbrush.pcx", "ZSoft PCX Image", "PCX/DCX image header validated")
-            "iff", "ilbm", "lbm" -> if (validIff(bytes, length))
-                return result("image/x-ilbm", "Amiga IFF Bitmap", "IFF FORM, BMHD and BODY chunks validated")
+            in AmigaRecoilFallback.extensions -> if (validIff(bytes, length))
+                return result("image/x-ilbm", "Amiga IFF Bitmap", "IFF FORM, bitmap header and pixel-data chunks validated")
             "neo" -> if (bytes.size >= 128 && length == 32128L && be16(bytes, 2) in 0..2)
                 return result("image/x-neochrome", "Atari ST Neochrome Image", "Neochrome header and fixed image size validated")
             "pi1", "pi2", "pi3", "pc1", "pc2", "pc3" -> if (validDegas(bytes, length, ext))
@@ -492,21 +518,156 @@ object ImageSignatures {
     }
 
     private fun validIff(b: ByteArray, length: Long): Boolean {
-        if (b.size < 12 || ascii(b, 0, 4) != "FORM" || ascii(b, 8, 4) !in setOf("ILBM", "PBM ")) return false
-        val end = be32(b, 4) + 8
-        if (end !in 12L..length) return false
-        var at = 12; var width = 0; var height = 0; var planes = 0; var body = false
-        while (at + 8 <= minOf(b.size.toLong(), end).toInt()) {
-            val id = ascii(b, at, 4); val size = be32(b, at + 4)
-            if (size > end - at - 8 || size > Int.MAX_VALUE) return false
-            if (id == "BMHD" && size >= 20) {
-                width = be16(b, at + 8); height = be16(b, at + 10); planes = u8(b, at + 16)
-                if (width !in 1..40000 || height !in 1..40000 || planes !in 1..32 || u8(b, at + 17) !in 0..2 || u8(b, at + 18) !in 0..1) return false
+        if (b.size < 12 || ascii(b, 0, 4) != "FORM") return false
+        val form = ascii(b, 8, 4)
+        if (form in setOf("DEEP", "TVPP")) return validDeepIff(b, length)
+        if (form !in setOf("ILBM", "PBM ", "ACBM", "RGB8", "RGBN", "FLF ")) return false
+        if (length < 20) return false
+        // FORM sizes are advisory here. Real corpus files understate/reverse the
+        // outer size or carry trailing bytes; bounded chunk sizes and the physical
+        // source length are the reliable limits for identifying their raster.
+        val parseEnd = minOf(b.size.toLong(), length).toInt()
+        var at = 12
+        var width = 0; var height = 0; var planes = 0; var compression = -1; var masking = -1
+        val bodyTag = if (form == "ACBM") "ABIT" else "BODY"
+        while (at.toLong() + 8 <= parseEnd) {
+            val id = ascii(b, at, 4)
+            var size = be32(b, at + 4)
+            val dataStart = at.toLong() + 8
+            val remaining = length - dataStart
+            if (size > remaining || size > Int.MAX_VALUE) {
+                // One corpus LBM stores BODY's chunk length little-endian. Accept
+                // that only when the standard interpretation cannot fit the file.
+                val littleEndianSize = le32(b, at + 4)
+                if (id != bodyTag || littleEndianSize <= 0 || littleEndianSize > remaining || littleEndianSize > Int.MAX_VALUE)
+                    return false
+                size = littleEndianSize
             }
-            if (id == "BODY" && size > 0) body = true
-            at += 8 + size.toInt() + (size.toInt() and 1)
+            val dataEnd = at.toLong() + 8 + size
+            if (id == "BMHD" && size >= 20) {
+                if (dataStart + 20 > parseEnd) return false
+                width = be16(b, at + 8); height = be16(b, at + 10); planes = u8(b, at + 16)
+                masking = u8(b, at + 17); compression = u8(b, at + 18)
+                if (width !in 1..40000 || height !in 1..40000 || planes !in 1..32 || masking !in 0..2) return false
+                when (form) {
+                    "RGB8" -> if (planes != 25 || masking != 0 || compression !in 3..4) return false
+                    "RGBN" -> if (planes != 13 || masking != 0 || compression != 4) return false
+                    "FLF " -> if (compression !in 0..4) return false
+                    else -> if (compression !in 0..2 || (form == "PBM " && compression == 2) || (form == "PBM " && masking == 1)) return false
+                }
+            }
+            if (id == bodyTag) {
+                if (size <= 0 || width == 0 || height == 0 || planes == 0) return false
+                if (form == "ACBM") {
+                    val rowBytes = ((width + 15) / 16) * 2L
+                    val maskPlanes = if (masking == 1) 1 else 0
+                    if (size < rowBytes * (planes + maskPlanes) * height) return false
+                }
+                // The actual decoder validates/decompresses BODY. Identification
+                // requires its entire bounded chunk to exist in the source.
+                return dataEnd <= length
+            }
+            val next = dataEnd + (size and 1L)
+            if (next > length + 1L) return false
+            if (next > parseEnd) break
+            at = next.toInt()
         }
-        return width > 0 && height > 0 && planes > 0 && body
+        return false
+    }
+
+    private fun validDeepIff(b: ByteArray, length: Long): Boolean {
+        var end = be32(b, 4) + 8
+        if (end !in 12L..(length + 8)) {
+            val littleEndianEnd = le32(b, 4) + 8
+            if (littleEndianEnd == length) end = littleEndianEnd else return false
+        }
+        if (end > length + 8) return false
+        val parseEnd = minOf(b.size.toLong(), end).toInt()
+        var width = 0
+        var height = 0
+        var components = 0
+        var compression = -1
+        var body = false
+        var tvdc = false
+        var at = 12
+        while (at + 8 <= parseEnd) {
+            val id = ascii(b, at, 4)
+            val size = be32(b, at + 4)
+            if (size > end - at - 8 || size > Int.MAX_VALUE) return false
+            val data = at + 8
+            val dataEnd = at.toLong() + 8 + size
+            if (dataEnd > length) return false
+            when (id) {
+                "DGBL" -> {
+                    if (size < 8 || data + 8 > parseEnd) return false
+                    width = be16(b, data); height = be16(b, data + 2)
+                    if (u8(b, data + 4) != 0) return false
+                    compression = u8(b, data + 5)
+                    if (compression !in setOf(0, 1, 5)) return false
+                }
+                "DLOC" -> {
+                    if (size < 4 || data + 4 > parseEnd) return false
+                    width = be16(b, data); height = be16(b, data + 2)
+                }
+                "DPEL" -> {
+                    if (size < 8 || data + 8 > parseEnd || u8(b, data) != 0 ||
+                        u8(b, data + 1) != 0 || u8(b, data + 2) != 0) return false
+                    components = u8(b, data + 3)
+                    if (components !in 1..6 || size != (components + 1L) * 4L) return false
+                    for (component in 0 until components) {
+                        val descriptor = data + 4 + component * 4
+                        val type = u8(b, descriptor + 1)
+                        if (u8(b, descriptor) != 0 || u8(b, descriptor + 2) != 0 ||
+                            u8(b, descriptor + 3) != 8 || type !in setOf(1, 2, 3, 4, 9, 10, 11, 17)) return false
+                    }
+                }
+                "TVDC" -> {
+                    if (size != 32L) return false
+                    tvdc = true
+                }
+                "DBOD" -> {
+                    if (size <= 0) return false
+                    body = true
+                }
+            }
+            val next = dataEnd + (size and 1L)
+            if (next > end || next > length) return false
+            if (next > parseEnd) break
+            at = next.toInt()
+        }
+        return width in 1..40000 && height in 1..40000 && components > 0 && body &&
+            (compression != 5 || tvdc)
+    }
+
+    private fun validAmigaFcy(b: ByteArray, length: Long): Boolean {
+        val frame = AmigaRecoilFallback.firstFcyFrame(b, length) ?: return false
+        val frameLength = ImageDecodeUtils.u32be(frame, 4) + 8
+        return validIff(frame, frameLength)
+    }
+
+    private fun validAmigaInfo(b: ByteArray, length: Long): Boolean {
+        if (b.size < 98 || length < 98 || !starts(b, 0xe3, 0x10, 0, 1)) return false
+        if (be32(b, 0x2c) !in 0L..1L) return false
+        val imageAt = if (be32(b, 0x42) == 0L) 0x4e else 0x4e + 0x38
+        if (imageAt + 20 > b.size) return false
+        val width = be16(b, imageAt + 4)
+        val height = be16(b, imageAt + 6)
+        val planes = be16(b, imageAt + 8)
+        if (width !in 1..40000 || height !in 1..40000 || planes !in 2..3) return false
+        if (planes == 3 && be32(b, 0x2c) == 0L) return false
+        val bytesPerLine = ((width + 15L) / 16L) * 2L
+        val end = imageAt + 20L + bytesPerLine * height * planes
+        return end <= length && end <= Int.MAX_VALUE
+    }
+
+    private fun validAmigaAbk(b: ByteArray, length: Long): Boolean {
+        if (length < 82 || b.size < 16 || ascii(b, 0, 2) != "Am") return false
+        return when (ascii(b, 2, 2)) {
+            "Sp" -> b.size >= 16 && be16(b, 4) > 0
+            "Ic" -> b.size >= 16 && be16(b, 4) > 0
+            "Bk" -> b.size >= 0x87 && ascii(b, 12, 7) == "Pac.Pic"
+            else -> false
+        }
     }
 
     private fun validDegas(b: ByteArray, length: Long, ext: String): Boolean {

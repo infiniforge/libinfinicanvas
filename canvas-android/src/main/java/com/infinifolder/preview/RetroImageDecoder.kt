@@ -16,7 +16,7 @@ import kotlin.math.max
 
 /**
  * Decodes classic workstation, home-computer, terminal, and mobile raster image formats:
- * - Amiga IFF / ILBM / PBM (.iff, .ilbm, .lbm)
+ * - Amiga IFF ILBM/PBM/ACBM and RGBN/RGB8 pictures
  * - Atari ST Neochrome (.neo) & DEGAS (.pi1, .pi2, .pi3, .pc1, .pc2, .pc3)
  * - ZX Spectrum Screen (.scr)
  * - Commodore 64 KoalaPainter (.kla, .koa)
@@ -27,8 +27,9 @@ import kotlin.math.max
  */
 object RetroImageDecoder {
 
-    val extensions: Set<String> = setOf(
-        "iff", "ilbm", "lbm",
+    val amigaExtensions: Set<String> = AmigaRecoilFallback.extensions
+
+    val extensions: Set<String> = RecoilImageFallback.extensions + setOf(
         "neo", "pi1", "pi2", "pi3", "pc1", "pc2", "pc3",
         "scr", "kla", "koa",
         "icns", "pntg", "mac", "pct", "pict",
@@ -41,34 +42,34 @@ object RetroImageDecoder {
 
     fun decode(bytes: ByteArray, targetPx: Int, extHint: String = ""): Bitmap? {
         if (bytes.isEmpty()) return null
-        val ext = extHint.lowercase()
+        val ext = extHint.lowercase().trimStart('.')
 
         // 1. Magic-byte dispatch
         if (bytes.size >= 12 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "FORM") {
             val formType = String(bytes, 8, 4, StandardCharsets.US_ASCII)
-            if (formType == "ILBM" || formType == "PBM ") {
-                return decodeAmigaIlbm(bytes, targetPx)
+            if (formType in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8", "DEEP", "TVPP", "FLF ")) {
+                return decodeAmiga(bytes, targetPx, ext) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
             }
         }
         if (bytes.size >= 8 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "icns") {
-            return decodeAppleIcns(bytes, targetPx)
+            return decodeAppleIcns(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 32 && u32be(bytes, 0) == 0x59A66A95L) {
-            return decodeSunRaster(bytes, targetPx)
+            return decodeSunRaster(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 512 && u16be(bytes, 0) == 0x01DA) {
-            return decodeSgiRgb(bytes, targetPx)
+            return decodeSgiRgb(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (bytes.size >= 78 && String(bytes, 60, 8, StandardCharsets.US_ASCII) == "vIMGView") {
-            return decodePalmPdb(bytes, targetPx)
+            return decodePalmPdb(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
         if (looksLikeSixel(bytes)) {
-            return decodeSixel(bytes, targetPx)
+            return decodeSixel(bytes, targetPx) ?: RecoilImageFallback.decode(bytes, targetPx, ext)
         }
 
         // 2. Extension-guided dispatch for headerless / fixed-size retro formats
-        return when (ext) {
-            "iff", "ilbm", "lbm" -> decodeAmigaIlbm(bytes, targetPx)
+        val decoded = when (ext) {
+            in AmigaRecoilFallback.extensions -> decodeAmiga(bytes, targetPx, ext)
             "icns" -> decodeAppleIcns(bytes, targetPx)
             "ras", "sun" -> decodeSunRaster(bytes, targetPx)
             "sgi", "rgb", "bw", "rgba" -> decodeSgiRgb(bytes, targetPx)
@@ -92,19 +93,30 @@ object RetroImageDecoder {
                 }
             }
         }
+        return decoded ?: RecoilImageFallback.decode(bytes, targetPx, ext)
+    }
+
+    private fun decodeAmiga(bytes: ByteArray, targetPx: Int, extension: String): Bitmap? {
+        val preferRecoil = AmigaRecoilFallback.prefersRecoil(bytes, extension)
+        val recoil = AmigaRecoilFallback.decode(bytes, targetPx, extension)
+        if (recoil != null) return recoil
+        // A special display mode must not silently fall back to a flat/incorrect palette.
+        if (preferRecoil) return null
+        return decodeAmigaIlbm(bytes, targetPx)
     }
 
     // =========================================================================
-    // 1. Amiga IFF / ILBM / PBM
+    // 1. Amiga IFF ILBM / PBM / ACBM / RGBN / RGB8
     // =========================================================================
     fun decodeAmigaIlbm(bytes: ByteArray, targetPx: Int): Bitmap? = decodeAmigaIlbm(bytes,targetPx,null)
 
     internal fun decodeAmigaIlbm(bytes:ByteArray,targetPx:Int,capture:((IffColorCycling.Indexed)->Unit)?):Bitmap? {
         if (bytes.size < 12 || String(bytes, 0, 4, StandardCharsets.US_ASCII) != "FORM") return null
         val formType = String(bytes, 8, 4, StandardCharsets.US_ASCII)
-        if (formType != "ILBM" && formType != "PBM ") return null
-        val formEnd=minOf(bytes.size.toLong(),u32be(bytes,4)+8).toInt()
-        if(formEnd<12)return null
+        if (formType !in setOf("ILBM", "PBM ", "ACBM", "RGBN", "RGB8")) return null
+        // Some Amiga files have a wrong outer FORM size. Bound chunk reads by the
+        // actual byte array and stop at the terminal BODY/ABIT chunk instead.
+        val formEnd=bytes.size
 
         var width = 0
         var height = 0
@@ -117,13 +129,24 @@ object RetroImageDecoder {
         var palette = IntArray(256) { i -> packArgb(255, i, i, i) }
         var bodyOffset = -1
         var bodyLen = 0
+        val bodyTag=if(formType=="ACBM") "ABIT" else "BODY"
 
         var pos = 12
-        while (pos + 8 <= formEnd) {
+        while (pos.toLong() + 8 <= formEnd) {
+            if(Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException("IFF decoding cancelled")
             val tag = String(bytes, pos, 4, StandardCharsets.US_ASCII)
-            val len = u32be(bytes, pos + 4).toInt()
+            var chunkLength = u32be(bytes, pos + 4)
             val dataStart = pos + 8
-            if (len < 0 || len > formEnd-dataStart) break
+            val remaining = bytes.size.toLong() - dataStart
+            if (chunkLength > remaining || chunkLength > Int.MAX_VALUE) {
+                // P01504.lbm has a little-endian BODY length. Use it only when the
+                // normal big-endian interpretation cannot fit the physical file.
+                val littleEndianLength = ImageDecodeUtils.u32le(bytes, pos + 4)
+                if (tag != bodyTag || littleEndianLength <= 0 || littleEndianLength > remaining || littleEndianLength > Int.MAX_VALUE)
+                    return null
+                chunkLength = littleEndianLength
+            }
+            val len = chunkLength.toInt()
             when (tag) {
                 "BMHD" -> {
                     if (len >= 20) {
@@ -148,16 +171,31 @@ object RetroImageDecoder {
                 "CAMG" -> {
                     if (len >= 4) camgMode = u32be(bytes, dataStart)
                 }
-                "BODY" -> {
+                bodyTag -> {
                     bodyOffset = dataStart
                     bodyLen = len
+                    break
                 }
             }
-            pos = dataStart + len + (len and 1)
+            val next=dataStart.toLong()+len+(len and 1)
+            if(next>formEnd)return null
+            pos=next.toInt()
         }
 
-        if (!isValidDimensions(width, height) || bodyOffset < 0 || nPlanes !in 1..32 ||
-            compression !in 0..1 || masking !in 0..2 || (formType=="PBM " && masking==1)) return null
+        if (!isValidDimensions(width, height) || bodyOffset < 0 || nPlanes !in 1..32 || masking !in 0..2) return null
+        if(formType=="RGB8"||formType=="RGBN") {
+            val expectedPlanes=if(formType=="RGB8")25 else 13
+            val supportedCompression=if(formType=="RGB8")compression in 3..4 else compression==4
+            if(nPlanes!=expectedPlanes||!supportedCompression||masking!=0)return null
+            return decodeAmigaRgb(bytes,bodyOffset,bodyLen,width,height,formType,targetPx)
+        }
+        // Palette lookup only defines 1–8 planes. Treating higher indexed planes as
+        // an 8-bit index made valid 16-plane files look like static, noisy images.
+        if(nPlanes !in 1..8 && nPlanes !in setOf(24,32))return null
+        if(compression !in 0..2 || (formType=="PBM " && (masking==1 || compression==2)))return null
+        // Compression 2 (VDAT) and display-mode variants are handled by RECOIL;
+        // never reinterpret them as ordinary planar bytes if RECOIL rejects them.
+        if(compression==2)return null
 
         // Extra Half-Brite (EHB) mode: 6 planes where colors 32..63 are half-brightness copies of 0..31
         if (nPlanes == 6 && (camgMode and 0x80L) != 0L) {
@@ -184,34 +222,43 @@ object RetroImageDecoder {
 
         if (formType == "PBM ") {
             val rowBytes = (width + 1) and 1.inv()
+            val expected=rowBytes.toLong()*height
+            if(expected>Int.MAX_VALUE||bodyLen<expected)return null
             val raw = if (compression == 1) {
-                decodePackBits(bytes, bodyOffset, rowBytes * height, bodyOffset + bodyLen).first
+                decodePackBits(bytes, bodyOffset, expected.toInt(), bodyOffset + bodyLen).first
             } else {
-                bytes.copyOfRange(bodyOffset, (bodyOffset + rowBytes * height).coerceAtMost(bytes.size))
+                bytes.copyOfRange(bodyOffset, bodyOffset + expected.toInt())
             }
             for (y in 0 until height) {
                 for (x in 0 until width) {
-                    val idx = raw.getOrElse(y * rowBytes + x) { 0 }.toInt() and 0xFF
+                    val idx = raw[y * rowBytes + x].toInt() and 0xFF
                     captured?.set(y*width+x,idx.toByte())
                     opacity?.set(y*width+x,if(idx==transparentColor)0 else 1)
                     pixels[y * width + x] = if(masking==2 && idx==transparentColor) palette[idx] and 0xffffff else palette[idx]
                 }
             }
-            if(captured!=null)finishCapture(if(compression==1)validIlbmBody(bytes,bodyOffset,bodyLen,rowBytes*height)else bodyLen>=rowBytes*height)
+            if(captured!=null)finishCapture(if(compression==1)validIlbmBody(bytes,bodyOffset,bodyLen,expected.toInt())else bodyLen>=expected)
             return createScaledBitmap(pixels, width, height, targetPx)
         }
 
         val planeRowBytes = ((width + 15) / 16) * 2
-        val totalScanlineBytes = planeRowBytes * totalPlanesInFile * height
-        val bodyBytes = if (compression == 1) {
+        val totalScanlineBytesLong = planeRowBytes.toLong() * totalPlanesInFile * height
+        if(totalScanlineBytesLong>Int.MAX_VALUE)return null
+        val totalScanlineBytes=totalScanlineBytesLong.toInt()
+        if(formType=="ACBM"&&bodyLen<totalScanlineBytes)return null
+        val bodyBytes = if (formType=="ACBM") {
+            // ABIT contains a complete plane at a time. Its samples in this corpus carry
+            // both compression flag values, but the plane data itself is always verbatim.
+            bytes.copyOfRange(bodyOffset,bodyOffset+bodyLen)
+        } else if (compression == 1) {
             decodePackBits(bytes, bodyOffset, totalScanlineBytes, bodyOffset + bodyLen).first
         } else {
-            bytes.copyOfRange(bodyOffset, (bodyOffset + bodyLen).coerceAtMost(bytes.size))
+            if(bodyLen<totalScanlineBytes)return null
+            bytes.copyOfRange(bodyOffset, bodyOffset + totalScanlineBytes)
         }
 
         for (y in 0 until height) {
             if(Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException("IFF decoding cancelled")
-            val scanlineBase = y * totalPlanesInFile * planeRowBytes
             var held=palette[0]
 
             for (x in 0 until width) {
@@ -219,15 +266,17 @@ object RetroImageDecoder {
                 val bitShift = 7 - (x and 7)
                 var value = 0
                 for (p in 0 until nPlanes) {
-                    val bIdx = scanlineBase + p * planeRowBytes + byteInRow
-                    val b = if (bIdx < bodyBytes.size) (bodyBytes[bIdx].toInt() and 0xFF) else 0
+                    val bIdx = if(formType=="ACBM") (p*height+y)*planeRowBytes+byteInRow
+                        else (y*totalPlanesInFile+p)*planeRowBytes+byteInRow
+                    val b = (bodyBytes[bIdx].toInt() and 0xFF)
                     val bit = (b ushr bitShift) and 1
                     value = value or (bit shl p)
                 }
                 captured?.set(y*width+x,value.toByte())
                 opacity?.set(y*width+x,if(masking==2){if(value==transparentColor)0 else 1}else {
-                    val mask=scanlineBase+nPlanes*planeRowBytes+byteInRow
-                    ((bodyBytes.getOrElse(mask){0}.toInt() ushr bitShift)and 1).toByte()
+                    val mask=if(formType=="ACBM") ((nPlanes*height+y)*planeRowBytes)+byteInRow
+                        else ((y*totalPlanesInFile+nPlanes)*planeRowBytes)+byteInRow
+                    ((bodyBytes[mask].toInt() ushr bitShift)and 1).toByte()
                 })
 
                 val color = when {
@@ -246,15 +295,61 @@ object RetroImageDecoder {
                 }
                 val transparent=when(masking) {
                     2 -> value==transparentColor
-                    1 -> ((bodyBytes[scanlineBase+nPlanes*planeRowBytes+byteInRow].toInt() ushr bitShift) and 1)==0
+                    1 -> {
+                        val mask=if(formType=="ACBM") ((nPlanes*height+y)*planeRowBytes)+byteInRow
+                            else ((y*totalPlanesInFile+nPlanes)*planeRowBytes)+byteInRow
+                        ((bodyBytes[mask].toInt() ushr bitShift) and 1)==0
+                    }
                     else -> false
                 }
                 pixels[y * width + x] = if(transparent) color and 0xffffff else color
             }
         }
 
-        if(captured!=null)finishCapture(if(compression==1)validIlbmBody(bytes,bodyOffset,bodyLen,totalScanlineBytes)else bodyLen>=totalScanlineBytes)
+        if(captured!=null)finishCapture(if(compression==1&&formType!="ACBM")validIlbmBody(bytes,bodyOffset,bodyLen,totalScanlineBytes)else bodyLen>=totalScanlineBytes)
         return createScaledBitmap(pixels, width, height, targetPx)
+    }
+
+    /** RGB8/RGBN store packed color and repeat-count records in BODY, scanning rows left to right. */
+    private fun decodeAmigaRgb(
+        bytes:ByteArray,start:Int,length:Int,width:Int,height:Int,formType:String,targetPx:Int
+    ):Bitmap? {
+        val end=start.toLong()+length
+        val pixelCount=width.toLong()*height
+        if(start<0||length<=0||end>bytes.size||pixelCount>Int.MAX_VALUE)return null
+        var at=start
+        val limit=end.toInt()
+        val pixels=IntArray(pixelCount.toInt())
+        var written=0
+        while(written<pixels.size) {
+            if(Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException("IFF RGB decoding cancelled")
+            val color:Int
+            var run:Int
+            if(formType=="RGBN") {
+                if(at+2>limit)return null
+                val word=u16be(bytes,at);at+=2
+                val rgb=word ushr 4
+                color=packArgb(255,((rgb ushr 8)and 15)*17,((rgb ushr 4)and 15)*17,(rgb and 15)*17)
+                run=word and 7
+            } else {
+                if(at+4>limit)return null
+                val word=u32be(bytes,at).toInt();at+=4
+                color=packArgb(255,(word ushr 24)and 255,(word ushr 16)and 255,(word ushr 8)and 255)
+                run=word and 0x7f
+            }
+            if(run==0) {
+                if(at>=limit)return null
+                run=u8(bytes,at++)
+                if(run==0) {
+                    if(at+2>limit)return null
+                    run=u16be(bytes,at);at+=2
+                }
+            }
+            if(run<=0||run>pixels.size-written)return null
+            java.util.Arrays.fill(pixels,written,written+run,color)
+            written+=run
+        }
+        return createScaledBitmap(pixels,width,height,targetPx)
     }
 
     private fun validIlbmBody(bytes:ByteArray,start:Int,length:Int,expected:Int):Boolean {

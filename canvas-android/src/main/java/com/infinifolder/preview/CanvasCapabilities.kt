@@ -27,8 +27,13 @@ interface ByteImageCapabilityHandler : ImageCapabilityHandler {
 
 object CanvasCapabilities {
     val registry get() = RuntimeCapabilities.library("canvas")
-    val extensions: Set<String> get() = registry.descriptors().filter { Operations.DECODE in it.operations }.flatMap { it.formats }
-        .flatMap { it.extensions }.toSet()
+    /** Decoder formats discovered from the registered library handlers. */
+    val supportedFormats get() = registry.descriptors().filter { Operations.DECODE in it.operations }
+        .flatMap { it.formats }.distinct()
+    /** Supported suffixes are derived from decoder registrations, including RECOIL's pinned catalog. */
+    val extensions: Set<String> get() = supportedFormats.flatMapTo(sortedSetOf()) { it.extensions }
+    /** MIME declarations are derived from the same registered decoder formats. */
+    val mimeTypes: Set<String> get() = supportedFormats.flatMapTo(sortedSetOf()) { it.mimeTypes }
     val thumbnailExtensions:Set<String> get()=registry.descriptors().filter{Operations.THUMBNAIL in it.operations}.flatMap{it.formats}.flatMap{it.extensions}.toSet()
     internal fun decode(request: ImageDecodeRequest, pluginsOnly: Boolean = false, operation:String=Operations.THUMBNAIL): Bitmap? {
         val metadata=StreamMetadata(content=ContentType(mimeType=request.mimeType),name="image.${request.extension}")
@@ -123,12 +128,16 @@ private class ByteImageHandler(id:String,extensions:Set<String>,signatures:List<
 
 private class BuiltinImageHandler : ImageCapabilityHandler {
     override val descriptor=HandlerDescriptor("canvas.builtin","canvas","Canvas image decoders",
-        listOf(FormatSupport(setOf("image/*","video/x-mng") + FlicDecoder.mimeTypes,CanvasFormats.builtInExtensions,
+        listOf(FormatSupport(setOf("image/*"),CanvasFormats.builtInExtensions -
+            (FlicDecoder.extensions + setOf("mng", "ps", "eps", "ept", "kra")),
             magic=listOf(MagicSignature("89504e470d0a1a0a"),MagicSignature("8a4d4e470d0a1a0a"),
                 MagicSignature("474946383761"),MagicSignature("474946383961"),MagicSignature("ffd8ff"),
                 MagicSignature("57454250",8),MagicSignature("66747970",4),MagicSignature("716f6966"),
                 MagicSignature("6661726266656c64"),MagicSignature("49492a00"),MagicSignature("4d4d002a"),
-                MagicSignature("464f524d"),MagicSignature("69636e73"),MagicSignature("59a66a95"),
+                MagicSignature("464f524d"),MagicSignature("46435921"),MagicSignature("50424d20",8),MagicSignature("494c424d",8),
+                MagicSignature("4143424d",8),MagicSignature("52474238",8),MagicSignature("5247424e",8),
+                MagicSignature("44454550",8),MagicSignature("54565050",8),MagicSignature("464c4620",8),MagicSignature("69636e73"),
+                MagicSignature("59a66a95"),MagicSignature("e3100001"),MagicSignature("416d"),
                 MagicSignature("01da"),MagicSignature("3ade68b1"),MagicSignature("11af",4),MagicSignature("12af",4),
                 MagicSignature("8b5053"),MagicSignature("44445320"),MagicSignature("424d"),
                 MagicSignature("00000100"),MagicSignature("ff4fff51"),MagicSignature("0000000c4a5020200d0a870a"),
@@ -141,6 +150,8 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
                 MagicSignature("3c737667"),MagicSignature("3c3f786d6c"),MagicSignature("2521"),
                 MagicSignature("232152414449414e4345"),MagicSignature("ab4b5458203131bb0d0a1a0a"),
                 MagicSignature("504b0304"),MagicSignature("1f8b"))),
+            FormatSupport(FlicDecoder.mimeTypes,FlicDecoder.extensions),
+            FormatSupport(setOf("video/x-mng"),setOf("mng")),
             FormatSupport(setOf("application/postscript","image/x-eps"),setOf("ps","eps","ept")),
             FormatSupport(setOf("application/x-krita"),setOf("kra"))),
         setOf(Operations.IDENTIFY,Operations.DECODE,Operations.THUMBNAIL),metadata=setOf("width","height","pixelFormat","colorSpace","warnings"),
@@ -151,9 +162,13 @@ private class BuiltinImageHandler : ImageCapabilityHandler {
     override fun probe(context: CapabilityProbeContext): HandlerProbe {
         if (context.resource.source == null) return super<ImageCapabilityHandler>.probe(context)
         val identity = ImageSignatures.identify(context.prefix(), context.resource.metadata.name,
-            context.resource.metadata.length) ?: return HandlerProbe(MatchConfidence.NONE, emptySet())
-        return HandlerProbe(MatchConfidence.VERIFIED, setOf(Operations.IDENTIFY), identity.evidence,
+            context.resource.metadata.length)
+        if (identity != null) return HandlerProbe(MatchConfidence.VERIFIED, setOf(Operations.IDENTIFY), identity.evidence,
             mapOf("mimeType" to identity.mimeType, "format" to identity.title))
+        val extension = context.resource.metadata.name?.substringAfterLast('.', "")?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (RecoilFormatCatalog.supports(extension)) return HandlerProbe(MatchConfidence.CANDIDATE,
+            setOf(Operations.DECODE, Operations.THUMBNAIL), "RECOIL extension candidate; decoder validates payload")
+        return HandlerProbe(MatchConfidence.NONE, emptySet())
     }
 
     override fun decode(request:ImageDecodeRequest):Bitmap? {

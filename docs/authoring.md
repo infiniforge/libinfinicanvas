@@ -8,8 +8,24 @@ payloads or the IFF BODY and unrelated chunks. Duplicate palette values remain
 separate entries: there is no RGB-to-index reconstruction or quantization.
 Palette size follows the format (at most 256 entries). PNG CRCs are
 checked; encoded input is retained in memory. Non-indexed PNG returns null rather than exposing its suggested palette.
-PNG alpha uses tRNS; IFF alpha remains in its original transparent index/mask.
-HAM/EHB expose their base palette registers; scanline palette variants are rejected.
+
+The shared still-image decoder opens Amiga `FORM ACBM`, `FORM RGB8` and
+`FORM RGBN` alongside ILBM/PBM. ACBM reads contiguous planes from `ABIT`; RGB8
+and RGBN expand their run-coded true-color pixels. Canvas identifies common Amiga
+extension aliases and extensionless ACBM/RGB8/RGBN/DEEP/TVPP forms, and tries the
+bundled RECOIL 7.0.0 Java decoder first for HAM/HAM-E, INFO, SHAM/PCHG, DCTV and
+DHR/DR/MP/BEAM multipalette variants. Native decoding remains available for
+RECOIL-unhandled corpus variants and indexed IFF cycling. RECOIL's pinned
+format catalog also supplies decoder suffixes to Canvas capabilities and host
+pickers; actual payload decoding validates each suffix candidate. Inconsistent
+outer FORM sizes are accepted only when the recognized chunk data fits.
+16-plane ILBM/PLTP samples are declined instead of being rendered with an invalid
+8-bit palette. These imports decode to ordinary raster pixels and are not accepted
+by `PaletteDocument` for indexed source-preserving edits.
+PNG alpha uses tRNS; standard IFF alpha remains in its original transparent
+index/mask. Indexed palette authoring retains its existing subset; scanline
+palette editing is not implemented. RECOIL licensing and source pins are recorded
+in `../SOURCE_PROVENANCE.md` and `../third_party/recoil/`.
 Reversed unused CRNG/CCRT records are excluded from editable ranges while their
 encoded chunks remain retained; they do not invalidate the color table.
 

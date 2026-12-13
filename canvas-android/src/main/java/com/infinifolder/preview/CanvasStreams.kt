@@ -58,7 +58,7 @@ object CanvasStreams {
     fun decodeBytes(bytes: ByteArray, name: String, targetPixels: Int, animate: Boolean): BitmapFrame? {
         require(bytes.size <= 8 * 1024 * 1024) { "Artwork exceeds encoded size limit" }
         require(targetPixels in 1..4096)
-        val extension = ImageSignatures.extension(bytes) ?: name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        val extension = ImageSignatures.extension(bytes,name) ?: name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         if (extension in setOf("svg", "svgz")) return ThumbnailDecoder(null).decodeSvgBytes(bytes, targetPixels)?.let { BitmapFrame(it) }
         val uri = Uri.Builder().scheme("infinistream").authority("artwork").appendPath(name).build()
         val decoder = ThumbnailDecoder(null) { bytes.inputStream() }
