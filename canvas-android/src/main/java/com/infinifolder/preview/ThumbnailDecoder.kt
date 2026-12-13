@@ -284,6 +284,15 @@ class ThumbnailDecoder(
             return LayeredImageDecoder.decode(bytes,targetPx,ext)?.let{BitmapFrame(it,provenance=io.github.gretchycat.infinistream.Provenance(
                 source=uri.toString(),transformations=listOf("image.decode.ora"))).also{it.decodeDiagnostics=iffAttempt.diagnostic}}
         }
+        // The native decoder can read ordinary PNG pixels from the original
+        // provider without constructing a complete encoded byte array first.
+        if (ext == "png" && mimeTypeHint != "image/apng" && Build.VERSION.SDK_INT >= 28 &&
+            isDirectUri(uri) && openStream(uri)?.use(PngAnimationDecoder::isStillPngPrefix) == true) {
+            decodePlatform(uri, targetPx)?.let { bitmap ->
+                return BitmapFrame(bitmap, provenance = io.github.gretchycat.infinistream.Provenance(
+                    source = uri.toString(), transformations = listOf("image.decode")))
+            }
+        }
         if(ext in setOf("fli","flc","flic","mng","png","apng","gif","webp","avif","avifs","heif","heic","heics","heifs")){
             val bytes=readBytesForCustomDecoder(uri,null)?:return decode(uri,targetPx,ext)?.let{BitmapFrame(it)}
             val frame=try{AnimatedImages.decode(bytes,targetPx,uri.toString(),originalDimensions)}catch(error:Exception){
