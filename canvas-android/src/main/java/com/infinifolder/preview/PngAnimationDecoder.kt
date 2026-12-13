@@ -3,7 +3,10 @@ package com.infinifolder.preview
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.InputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.zip.CRC32
@@ -28,6 +31,39 @@ internal object PngAnimationDecoder {
     private data class Interaction(val states:Map<String,List<Frame>>,val rules:List<PointerRule>,val objects:Map<String,Map<Int,Frame>>)
 
     fun isMng(bytes:ByteArray)=bytes.size>=8 && bytes.copyOfRange(0,8).contentEquals(mngSignature)
+    /** A complete IDAT header before acTL identifies an ordinary PNG. Long or
+     * indeterminate headers stay on the existing whole-container path. */
+    fun isStillPngPrefix(stream: InputStream): Boolean {
+        val input = DataInputStream(stream)
+        val signature = ByteArray(pngSignature.size)
+        return try {
+            input.readFully(signature)
+            if (!signature.contentEquals(pngSignature)) return false
+            var remaining = 64 * 1024 - signature.size
+            var firstChunk = true
+            while (remaining >= 8) {
+                interrupted()
+                val length = input.readInt()
+                val type = input.readInt()
+                remaining -= 8
+                if (firstChunk && (type != 0x49484452 || length != 13)) return false // IHDR
+                firstChunk = false
+                if (length < 0) return false
+                when (type) {
+                    0x49444154 -> return true // IDAT
+                    0x6163544c, 0x49454e44 -> return false // acTL, IEND
+                }
+                if (remaining < 4 || length > remaining - 4) return false
+                val skip = length + 4 // Include chunk CRC.
+                if (input.skipBytes(skip) != skip) return false
+                remaining -= skip
+            }
+            false
+        } catch (_: EOFException) {
+            false
+        }
+    }
+
     fun decode(bytes:ByteArray,targetPixels:Int):Decoded? {
         val mng=isMng(bytes)
         if(!mng && (bytes.size<8 || !bytes.copyOfRange(0,8).contentEquals(pngSignature)))return null

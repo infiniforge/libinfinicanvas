@@ -38,6 +38,10 @@ Canvas owns ThumbnailDecoder, Android bitmap/vector/platform adapters and the ex
 
 `CanvasStreams.decodeViewer(resolver, resource, uri, targetPixels)` composes common source factories with the existing full-viewer decoder. The original URI retains native decoding when supported; source-based paths borrow independently opened streams. Bounds/sampling fallbacks and codec selection remain in Canvas. The returned borrowed `BitmapFrame` carries actual pixel dimensions/config/color space plus input provenance and warnings; the host owns bitmap lifetime. The consuming image viewer now uses this facade and retains its frame metadata. Its inspector derives current frame attributes after edits rather than reusing old dimensions.
 
+On Android 9 and later, ordinary PNG from an original native URI uses the
+platform image decoder after a bounded header check for animation. APNG and
+indeterminate headers continue through the full-viewer container decoder.
+
 The viewer-source tests include three checks that native URI hints must match the original untransformed resource. The containing app passes its expanded regression gate; actual image-viewer rendering/interaction remains handset acceptance.
 
 ## IFF palette animation
