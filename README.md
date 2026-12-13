@@ -30,7 +30,7 @@ Source dependencies are pinned in `dependencies.lock.json` and fetched inside
 this checkout. No sibling source directories are required. On Termux, install
 `aapt2` and pass `-Pandroid.aapt2FromMavenOverride=$(command -v aapt2)` to Gradle.
 
-Original code is licensed under MIT; third-party components retain their own terms. The extraction did not rewrite the original implementation.
+Original project code is MIT licensed within the scope recorded in [LICENSE.md](LICENSE.md). No original implementation is rewritten or relicensed by this move. Third-party components retain their own terms.
 
 ## Current boundary
 

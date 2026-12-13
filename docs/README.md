@@ -23,3 +23,4 @@ history, document lifecycle and file publication.
 
 [ECOSYSTEM.md](ECOSYSTEM.md) is generated from the organization manifest; do not
 edit this copy locally. This library does not depend on an application checkout.
+- [LICENSE.md](../LICENSE.md).
