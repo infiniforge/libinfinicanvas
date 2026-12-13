@@ -28,7 +28,7 @@ Run `gradle :canvas-android:testDebugUnitTest` and the relevant assemble task.
 
 Source dependencies are pinned in `dependencies.lock.json` and fetched inside this checkout. No sibling source directories are used.
 
-Original-code licensing is pending owner selection; see LICENSE.md. No original implementation is rewritten or relicensed by this move.
+Original project code is MIT licensed within the scope recorded in [LICENSE.md](LICENSE.md). No original implementation is rewritten or relicensed by this move.
 
 ## Current boundary
 
